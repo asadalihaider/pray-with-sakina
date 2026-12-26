@@ -71,7 +71,7 @@ jobs:
 
       # The signature is not cosmetic. UNUserNotificationCenter refuses an
       # ad-hoc signed app outright, so an unsigned release would ship without
-      # reminders. See the README.
+      # reminders. See CONTRIBUTING.md.
       #
       # The certificate is self-signed, which means `security find-identity`
       # does not consider it valid for code signing and neither Tauri nor
