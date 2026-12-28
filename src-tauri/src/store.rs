@@ -65,6 +65,44 @@ pub fn prayer_from(name: &str) -> Option<Prayer> {
     }
 }
 
+/// Make-ups used to be a bare count, tied to no day, so a prayer made up in
+/// the Qaza list stayed red in the grid and could be taken off the count a
+/// second time there. This gives each old one the day it settles: the oldest
+/// miss it could have been for. Any left over were for the backlog.
+///
+/// Runs once. Afterwards an entry only ever means a backlog make-up, and
+/// must not be moved onto a prayer missed later.
+fn link_old_make_ups(connection: &Connection) -> rusqlite::Result<()> {
+    let transaction = connection.unchecked_transaction()?;
+    let first_time = transaction.execute(
+        "INSERT OR IGNORE INTO meta (key, value) VALUES ('make_ups_linked', 'true')",
+        [],
+    )? > 0;
+    if first_time {
+        let entries: Vec<(String, String, String)> = transaction
+            .prepare(
+                "SELECT id, prayer, created_at FROM qaza_entries
+                 WHERE kind = 'madeup' AND count = 1 ORDER BY created_at, id",
+            )?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, prayer, made_up_at) in entries {
+            // The stamp is UTC and the day is local, which can be one ahead.
+            let settled = transaction.execute(
+                "UPDATE prayer_logs SET status = 'made_up', logged_at = ?2, updated_at = ?2
+                 WHERE prayer = ?1 AND date = (
+                    SELECT MIN(date) FROM prayer_logs
+                    WHERE prayer = ?1 AND status = 'missed' AND date <= date(?2, '+1 day'))",
+                [&prayer, &made_up_at],
+            )?;
+            if settled > 0 {
+                transaction.execute("DELETE FROM qaza_entries WHERE id = ?1", [&id])?;
+            }
+        }
+    }
+    transaction.commit()
+}
+
 impl PrayerLog {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         if let Some(parent) = path.parent() {
@@ -143,6 +181,8 @@ impl PrayerLog {
                 id
             }
         };
+
+        link_old_make_ups(&connection)?;
 
         let log = Self {
             connection: Mutex::new(connection),
@@ -742,6 +782,38 @@ mod tests {
         let at = Utc.with_ymd_and_hms(2026, 6, 15, 8, 30, 0).unwrap();
         log.add_madeup(Prayer::Fajr, at);
         assert!(log.qaza_totals("madeup").is_empty());
+    }
+
+    #[test]
+    fn old_make_ups_are_given_their_days_once() {
+        let log = PrayerLog::in_memory().unwrap();
+        let at = Utc.with_ymd_and_hms(2026, 6, 15, 8, 30, 0).unwrap();
+        let earlier = date() - chrono::Duration::days(2);
+        let later = date() + chrono::Duration::days(5);
+        log.set(earlier, Prayer::Fajr, LoggedStatus::Missed, at);
+        log.set(later, Prayer::Fajr, LoggedStatus::Missed, at);
+
+        let connection = log.connection.into_inner().unwrap();
+        connection
+            .execute_batch(
+                "DELETE FROM meta WHERE key = 'make_ups_linked';
+                 INSERT INTO qaza_entries VALUES
+                    ('a', 'fajr', 'madeup', 1, '2026-06-15T08:30:00Z', '2026-06-15T08:30:00Z', 'd'),
+                    ('b', 'fajr', 'madeup', 1, '2026-06-15T08:31:00Z', '2026-06-15T08:31:00Z', 'd');",
+            )
+            .unwrap();
+
+        // The second has no miss it could have been for: the only one left
+        // came days after it.
+        let log = PrayerLog::from_connection(connection).unwrap();
+        assert_eq!(log.get(earlier, Prayer::Fajr), Some((LoggedStatus::MadeUp, at)));
+        assert_eq!(log.missed_counts(), vec![(Prayer::Fajr, 1)]);
+        assert_eq!(log.qaza_totals("madeup"), vec![(Prayer::Fajr, 1)]);
+
+        // Opening again leaves it alone, even with a miss it could now fit.
+        log.set(date(), Prayer::Fajr, LoggedStatus::Missed, at);
+        let log = PrayerLog::from_connection(log.connection.into_inner().unwrap()).unwrap();
+        assert_eq!(log.missed_counts(), vec![(Prayer::Fajr, 2)]);
     }
 
     #[test]
