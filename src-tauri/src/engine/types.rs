@@ -23,8 +23,8 @@ impl Prayer {
 }
 
 /// How a prayer's first nudge is scheduled: a fixed offset after the prayer
-/// starts, or an exact jamaat time the user has entered (also used for
-/// Friday Jumu'ah, which is just Zuhr with its own jamaat time).
+/// starts, or an exact jamaat time. Only Jumu'ah can hold the latter: a daily
+/// jamaat moves every week or two, so a fixed time for it goes stale.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FirstNudge {

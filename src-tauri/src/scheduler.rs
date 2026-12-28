@@ -27,8 +27,8 @@ pub struct DueNudge {
 pub struct StartNotice {
     pub prayer: Prayer,
     pub label: &'static str,
-    /// The local jamaat time, when one is set for this prayer and is still
-    /// to come, so the notice can say how long there is to get ready.
+    /// The local Jumu'ah jamaat time, when one is set and is still to
+    /// come, so the notice can say how long there is to get ready.
     pub jamaat: Option<NaiveTime>,
 }
 
@@ -418,22 +418,22 @@ mod tests {
         NaiveDate::from_ymd_opt(2026, 6, 15).unwrap()
     }
 
-    /// Settings with Zuhr's reminder at a fixed jamaat time.
-    fn zuhr_jamaat_at(hour: u32, minute: u32) -> Settings {
+    fn friday() -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 6, 19).unwrap()
+    }
+
+    /// Settings with a Jumu'ah jamaat time.
+    fn jumuah_at(hour: u32, minute: u32) -> Settings {
         let mut settings = Settings::for_tests();
-        for setting in settings.first_nudge.iter_mut() {
-            if setting.prayer == Prayer::Zuhr {
-                setting.first_nudge = FirstNudge::JamaatTime { hour, minute };
-            }
-        }
+        settings.jumuah = Some(FirstNudge::JamaatTime { hour, minute });
         settings
     }
 
     #[test]
     fn the_start_notice_carries_a_jamaat_time_still_to_come() {
-        let settings = zuhr_jamaat_at(13, 30);
+        let settings = jumuah_at(13, 30);
         let log = PrayerLog::in_memory().unwrap();
-        let opened = zuhr_opens_on(monday());
+        let opened = zuhr_opens_on(friday());
 
         let notice = Scheduler::default()
             .poll_start(opened + Duration::seconds(20), &settings, &log)
@@ -444,10 +444,10 @@ mod tests {
 
     #[test]
     fn the_start_notice_leaves_out_a_jamaat_time_already_past() {
-        // Zuhr opens at 12:01 here, so a 12:00 jamaat has been and gone.
-        let settings = zuhr_jamaat_at(12, 0);
+        // Jumu'ah opens around 12:01 here, so a 12:00 jamaat has been and gone.
+        let settings = jumuah_at(12, 0);
         let log = PrayerLog::in_memory().unwrap();
-        let opened = zuhr_opens_on(monday());
+        let opened = zuhr_opens_on(friday());
 
         let notice = Scheduler::default()
             .poll_start(opened + Duration::seconds(20), &settings, &log)
