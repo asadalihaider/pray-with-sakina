@@ -17,6 +17,7 @@ pub fn compute_state(
         return match status {
             LoggedStatus::Prayed => PrayerState::Prayed { at },
             LoggedStatus::Missed => PrayerState::Missed,
+            LoggedStatus::MadeUp => PrayerState::MadeUp,
         };
     }
 

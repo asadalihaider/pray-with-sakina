@@ -144,6 +144,7 @@ pub fn build_view(
             PrayerState::Prayed { at } => ("prayed", Some(at.to_rfc3339())),
             PrayerState::Unlogged => ("unlogged", None),
             PrayerState::Missed => ("missed", None),
+            PrayerState::MadeUp => ("made_up", None),
         };
         rows.push(Row {
             key: key_for(prayer),

@@ -44,6 +44,7 @@ pub enum PrayerState {
     Prayed { at: chrono::DateTime<chrono::Utc> },
     Unlogged,
     Missed,
+    MadeUp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -51,4 +52,7 @@ pub enum PrayerState {
 pub enum LoggedStatus {
     Prayed,
     Missed,
+    /// Missed in its time and prayed later as Qaza. No longer owed, but never
+    /// the same as prayed on time.
+    MadeUp,
 }

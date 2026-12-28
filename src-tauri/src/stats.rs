@@ -71,6 +71,7 @@ fn status_name(status: Option<LoggedStatus>) -> &'static str {
     match status {
         Some(LoggedStatus::Prayed) => "prayed",
         Some(LoggedStatus::Missed) => "missed",
+        Some(LoggedStatus::MadeUp) => "made_up",
         None => "unlogged",
     }
 }
@@ -297,6 +298,26 @@ mod tests {
         let fajr = view.rows.iter().find(|r| r.prayer == Prayer::Fajr).unwrap();
         assert_eq!(fajr.remaining, 200);
         assert_eq!(view.total, 200);
+    }
+
+    #[test]
+    fn a_made_up_prayer_is_not_counted_as_prayed_on_time() {
+        let log = PrayerLog::in_memory().unwrap();
+        let settings = Settings::for_tests();
+        let now = Utc::now();
+        let today = today::display_date(now, &settings).unwrap();
+        let yesterday = today - Duration::days(1);
+        for prayer in Prayer::ALL {
+            log.set(yesterday, prayer, LoggedStatus::Prayed, now);
+        }
+        log.set(yesterday, Prayer::Fajr, LoggedStatus::MadeUp, now);
+
+        let view =
+            month_stats(now, &settings, &log, yesterday.year(), yesterday.month()).unwrap();
+        assert_eq!(view.streak, 0);
+        let day = view.days.iter().find(|d| d.date == yesterday.to_string()).unwrap();
+        assert_eq!(day.statuses[0], "made_up");
+        assert!(view.on_time.unwrap() < 100);
     }
 
     #[test]

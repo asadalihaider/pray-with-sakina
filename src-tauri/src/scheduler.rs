@@ -232,7 +232,10 @@ impl Scheduler {
             return Ok(None);
         };
 
-        if matches!(log.get(date, prayer), Some((LoggedStatus::Prayed, _))) {
+        if matches!(
+            log.get(date, prayer),
+            Some((LoggedStatus::Prayed | LoggedStatus::MadeUp, _))
+        ) {
             return Ok(None);
         }
 

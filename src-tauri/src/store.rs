@@ -21,6 +21,7 @@ fn status_name(status: LoggedStatus) -> &'static str {
     match status {
         LoggedStatus::Prayed => "prayed",
         LoggedStatus::Missed => "missed",
+        LoggedStatus::MadeUp => "made_up",
     }
 }
 
@@ -28,6 +29,7 @@ fn status_from(name: &str) -> Option<LoggedStatus> {
     match name {
         "prayed" => Some(LoggedStatus::Prayed),
         "missed" => Some(LoggedStatus::Missed),
+        "made_up" => Some(LoggedStatus::MadeUp),
         _ => None,
     }
 }
