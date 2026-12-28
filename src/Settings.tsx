@@ -4,9 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 type PrayerKey = "fajr" | "zuhr" | "asr" | "maghrib" | "isha";
 const PRAYERS: PrayerKey[] = ["fajr", "zuhr", "asr", "maghrib", "isha"];
 
-type FirstNudge =
-  | { kind: "offset_minutes"; minutes: number }
-  | { kind: "jamaat_time"; hour: number; minute: number };
+type Offset = { kind: "offset_minutes"; minutes: number };
+type JamaatTime = { kind: "jamaat_time"; hour: number; minute: number };
 
 /// Null until the user picks one. Prayer times cannot be guessed, so
 /// nothing is shown before a place is set.
@@ -22,8 +21,9 @@ export type SettingsData = {
   method: string;
   madhab: "hanafi" | "shafi";
   adjustments: Record<string, number>;
-  firstNudge: { prayer: PrayerKey; firstNudge: FirstNudge }[];
-  jumuah: FirstNudge | null;
+  firstNudge: { prayer: PrayerKey; firstNudge: Offset }[];
+  /// The one fixed time. A daily jamaat moves too often to keep up with.
+  jumuah: JamaatTime | null;
   bedtimeHour: number;
   bedtimeMinute: number;
   reciteMulk: boolean;
@@ -60,6 +60,7 @@ export default function Settings({ onSaved }: { onSaved: () => void }) {
   // Collapsed by default: most people never touch these, and open they are
   // five rows of zeroes between the method and the reminders.
   const [showShifts, setShowShifts] = useState(false);
+  const [showReminders, setShowReminders] = useState(false);
 
   useEffect(() => {
     invoke<SettingsData>("get_settings").then(setData).catch(() => setData(null));
@@ -76,11 +77,13 @@ export default function Settings({ onSaved }: { onSaved: () => void }) {
   const nudgeFor = (prayer: PrayerKey) =>
     data.firstNudge.find((entry) => entry.prayer === prayer)?.firstNudge;
 
-  const setNudge = (prayer: PrayerKey, next: FirstNudge) =>
+  const setNudge = (prayer: PrayerKey, minutes: number) =>
     save({
       ...data,
       firstNudge: data.firstNudge.map((entry) =>
-        entry.prayer === prayer ? { ...entry, firstNudge: next } : entry
+        entry.prayer === prayer
+          ? { ...entry, firstNudge: { kind: "offset_minutes", minutes } }
+          : entry
       ),
     });
 
@@ -176,6 +179,7 @@ export default function Settings({ onSaved }: { onSaved: () => void }) {
         </div>
         <button
           className="disclosure"
+          aria-expanded={showShifts}
           onClick={() => setShowShifts((open) => !open)}
         >
           Match my masjid
@@ -213,57 +217,40 @@ export default function Settings({ onSaved }: { onSaved: () => void }) {
 
       <div className="group">
         <div className="group-title">Reminders</div>
-        {PRAYERS.map((prayer) => {
-          const nudge = nudgeFor(prayer);
-          if (!nudge) return null;
-          const isJamaat = nudge.kind === "jamaat_time";
-          return (
-            <div className="row" key={prayer}>
-              <span className="row-label">{label(prayer)}</span>
-              <select
-                value={isJamaat ? "jamaat" : "offset"}
-                onChange={(event) =>
-                  setNudge(
-                    prayer,
-                    event.target.value === "jamaat"
-                      ? { kind: "jamaat_time", hour: 13, minute: 0 }
-                      : { kind: "offset_minutes", minutes: 30 }
-                  )
-                }
-              >
-                <option value="offset">After start</option>
-                <option value="jamaat">Jamaat</option>
-              </select>
-              {isJamaat ? (
-                <input
-                  className="minutes"
-                  type="time"
-                  value={`${pad(nudge.hour)}:${pad(nudge.minute)}`}
-                  onChange={(event) => {
-                    const [hour, minute] = event.target.value.split(":").map(Number);
-                    setNudge(prayer, { kind: "jamaat_time", hour, minute });
-                  }}
-                />
-              ) : (
-                <>
+        <button
+          className="disclosure"
+          aria-expanded={showReminders}
+          onClick={() => setShowReminders((open) => !open)}
+        >
+          Customize reminder times
+          <span className="chevron">{showReminders ? "▾" : "▸"}</span>
+        </button>
+        {showReminders && (
+          <>
+            <div className="row-note">
+              First reminder, in minutes after the prayer starts.
+            </div>
+            {PRAYERS.map((prayer) => {
+              const nudge = nudgeFor(prayer);
+              if (!nudge) return null;
+              return (
+                <div className="row" key={prayer}>
+                  <span className="row-label">{label(prayer)}</span>
                   <input
                     className="minutes"
                     type="number"
                     min={0}
                     value={nudge.minutes}
                     onChange={(event) =>
-                      setNudge(prayer, {
-                        kind: "offset_minutes",
-                        minutes: Number(event.target.value) || 0,
-                      })
+                      setNudge(prayer, Number(event.target.value) || 0)
                     }
                   />
                   <span className="row-unit">min</span>
-                </>
-              )}
-            </div>
-          );
-        })}
+                </div>
+              );
+            })}
+          </>
+        )}
         <div className="row">
           <span className="row-label">Jumu'ah</span>
           <select
@@ -279,9 +266,9 @@ export default function Settings({ onSaved }: { onSaved: () => void }) {
             }
           >
             <option value="same">Same as Zuhr</option>
-            <option value="jamaat">Jamaat</option>
+            <option value="jamaat">Jamaat at</option>
           </select>
-          {data.jumuah && data.jumuah.kind === "jamaat_time" && (
+          {data.jumuah && (
             <input
               className="minutes"
               type="time"
