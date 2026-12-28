@@ -80,6 +80,7 @@ your city instead. It also starts at login, which you can turn off in Settings.
 - **The month at a glance.** See which prayer you tend to lose, and fix gaps in
   a click.
 - **Qaza counter.** Add your backlog and watch it shrink as you make prayers up.
+  Each one settles your oldest missed day, which turns yellow in the month grid.
 - **Surah Mulk.** An optional nightly habit with its own streak.
 - **Your calculation.** Eleven methods, Hanafi or Shafi Asr, and per-prayer
   minute shifts to match your masjid.
