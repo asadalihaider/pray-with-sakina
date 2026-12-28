@@ -106,7 +106,7 @@ laptop through a whole window correct without any sleep handling.
 
 The [`salah`](https://crates.io/crates/salah) crate, defaulting to the Karachi
 method with Hanafi Asr. Any of eleven methods, either madhab, and a per-prayer
-minute shift to match a masjid's posted times.
+minute shift to match a local timetable.
 
 The crate panics outright on a few extreme high-latitude, near-solstice
 locations — Reykjavik in June, for one — so the engine contains that and

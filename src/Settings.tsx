@@ -182,14 +182,14 @@ export default function Settings({ onSaved }: { onSaved: () => void }) {
           aria-expanded={showShifts}
           onClick={() => setShowShifts((open) => !open)}
         >
-          Match my masjid
+          Adjust prayer times
           <span className="chevron">{showShifts ? "▾" : "▸"}</span>
         </button>
         {showShifts && (
           <>
             <div className="row-note">
-              If your masjid's posted times differ from the calculated ones,
-              shift each prayer by a few minutes to match.
+              If your local timetable differs from the calculated times, shift
+              when each prayer starts by a few minutes.
             </div>
             {PRAYERS.map((prayer) => (
               <div className="row" key={prayer}>

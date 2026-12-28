@@ -83,7 +83,7 @@ your city instead. It also starts at login, which you can turn off in Settings.
 - **Qaza counter.** Add your backlog and watch it shrink as you make prayers up.
 - **Surah Mulk.** An optional nightly habit with its own streak.
 - **Your calculation.** Eleven methods, Hanafi or Shafi Asr, and per-prayer
-  minute shifts to match your masjid.
+  minute shifts to match your local timetable.
 
 ## Privacy
 
