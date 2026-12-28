@@ -21,6 +21,7 @@ fn status_name(status: LoggedStatus) -> &'static str {
     match status {
         LoggedStatus::Prayed => "prayed",
         LoggedStatus::Missed => "missed",
+        LoggedStatus::MadeUp => "made_up",
     }
 }
 
@@ -28,6 +29,7 @@ fn status_from(name: &str) -> Option<LoggedStatus> {
     match name {
         "prayed" => Some(LoggedStatus::Prayed),
         "missed" => Some(LoggedStatus::Missed),
+        "made_up" => Some(LoggedStatus::MadeUp),
         _ => None,
     }
 }
@@ -61,6 +63,44 @@ pub fn prayer_from(name: &str) -> Option<Prayer> {
         "isha" => Some(Prayer::Isha),
         _ => None,
     }
+}
+
+/// Make-ups used to be a bare count, tied to no day, so a prayer made up in
+/// the Qaza list stayed red in the grid and could be taken off the count a
+/// second time there. This gives each old one the day it settles: the oldest
+/// miss it could have been for. Any left over were for the backlog.
+///
+/// Runs once. Afterwards an entry only ever means a backlog make-up, and
+/// must not be moved onto a prayer missed later.
+fn link_old_make_ups(connection: &Connection) -> rusqlite::Result<()> {
+    let transaction = connection.unchecked_transaction()?;
+    let first_time = transaction.execute(
+        "INSERT OR IGNORE INTO meta (key, value) VALUES ('make_ups_linked', 'true')",
+        [],
+    )? > 0;
+    if first_time {
+        let entries: Vec<(String, String, String)> = transaction
+            .prepare(
+                "SELECT id, prayer, created_at FROM qaza_entries
+                 WHERE kind = 'madeup' AND count = 1 ORDER BY created_at, id",
+            )?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, prayer, made_up_at) in entries {
+            // The stamp is UTC and the day is local, which can be one ahead.
+            let settled = transaction.execute(
+                "UPDATE prayer_logs SET status = 'made_up', logged_at = ?2, updated_at = ?2
+                 WHERE prayer = ?1 AND date = (
+                    SELECT MIN(date) FROM prayer_logs
+                    WHERE prayer = ?1 AND status = 'missed' AND date <= date(?2, '+1 day'))",
+                [&prayer, &made_up_at],
+            )?;
+            if settled > 0 {
+                transaction.execute("DELETE FROM qaza_entries WHERE id = ?1", [&id])?;
+            }
+        }
+    }
+    transaction.commit()
 }
 
 impl PrayerLog {
@@ -141,6 +181,8 @@ impl PrayerLog {
                 id
             }
         };
+
+        link_old_make_ups(&connection)?;
 
         let log = Self {
             connection: Mutex::new(connection),
@@ -240,13 +282,18 @@ impl PrayerLog {
     /// How many prayers the user has marked Missed, per prayer. Only these
     /// count as Qaza — an unanswered prayer stays Unlogged, never Qaza.
     pub fn missed_counts(&self) -> Vec<(Prayer, i64)> {
+        self.status_counts(LoggedStatus::Missed)
+    }
+
+    /// How many days carry one status, per prayer.
+    pub fn status_counts(&self, status: LoggedStatus) -> Vec<(Prayer, i64)> {
         let connection = self.connection.lock().unwrap();
         let Ok(mut statement) = connection
-            .prepare("SELECT prayer, COUNT(*) FROM prayer_logs WHERE status = 'missed' GROUP BY prayer")
+            .prepare("SELECT prayer, COUNT(*) FROM prayer_logs WHERE status = ?1 GROUP BY prayer")
         else {
             return Vec::new();
         };
-        let rows = statement.query_map([], |row| {
+        let rows = statement.query_map([status_name(status)], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
         });
         let Ok(rows) = rows else {
@@ -260,7 +307,7 @@ impl PrayerLog {
     }
 
     /// Totals per prayer for one kind of Qaza entry: the old backlog, or the
-    /// make-ups logged since.
+    /// make-ups counted against it.
     pub fn qaza_totals(&self, kind: &str) -> Vec<(Prayer, i64)> {
         let connection = self.connection.lock().unwrap();
         let Ok(mut statement) = connection.prepare(
@@ -281,15 +328,33 @@ impl PrayerLog {
         .collect()
     }
 
-    /// Each make-up is its own row rather than a running total, so the
-    /// remaining count is always recalculated and cannot drift once two
-    /// devices are syncing.
+    /// Logs one made-up prayer against the oldest miss in the grid, so the
+    /// day itself records that it was settled and cannot be settled twice.
+    ///
+    /// Only the backlog has no days to mark. With no miss left, a make-up
+    /// counts against that instead, as its own row rather than a running
+    /// total. With nothing owed at all there is nothing to log: a spare
+    /// make-up would silently cancel a prayer missed later.
     pub fn add_madeup(&self, prayer: Prayer, at: DateTime<Utc>) {
         let stamp = stamp(at);
         let connection = self.connection.lock().unwrap();
+        let settled = connection.execute(
+            "UPDATE prayer_logs
+             SET status = 'made_up', logged_at = ?2, updated_at = ?2, device_id = ?3
+             WHERE prayer = ?1 AND date = (
+                SELECT MIN(date) FROM prayer_logs WHERE prayer = ?1 AND status = 'missed')",
+            rusqlite::params![prayer_name(prayer), stamp, self.device_id],
+        );
+        if !matches!(settled, Ok(0)) {
+            return;
+        }
         let _ = connection.execute(
             "INSERT INTO qaza_entries (id, prayer, kind, count, created_at, updated_at, device_id)
-             VALUES (?1, ?2, 'madeup', 1, ?3, ?3, ?4)",
+             SELECT ?1, ?2, 'madeup', 1, ?3, ?3, ?4
+             WHERE (SELECT COALESCE(SUM(count), 0) FROM qaza_entries
+                    WHERE prayer = ?2 AND kind = 'backlog')
+                 > (SELECT COALESCE(SUM(count), 0) FROM qaza_entries
+                    WHERE prayer = ?2 AND kind = 'madeup')",
             rusqlite::params![
                 uuid::Uuid::new_v4().to_string(),
                 prayer_name(prayer),
@@ -570,8 +635,8 @@ mod tests {
         let log = PrayerLog::in_memory().unwrap();
         log.set(date(), Prayer::Fajr, LoggedStatus::Prayed, at);
         log.set_mulk(date(), true, at);
-        log.add_madeup(Prayer::Fajr, at);
         log.set_backlog(Prayer::Isha, 3, at);
+        log.add_madeup(Prayer::Isha, at);
 
         let connection = log.connection.lock().unwrap();
         for query in [
@@ -681,13 +746,74 @@ mod tests {
         let log = PrayerLog::in_memory().unwrap();
         let at = Utc.with_ymd_and_hms(2026, 6, 15, 8, 30, 0).unwrap();
 
+        log.set_backlog(Prayer::Fajr, 200, at);
         log.add_madeup(Prayer::Fajr, at);
         log.add_madeup(Prayer::Fajr, at);
         assert_eq!(log.qaza_totals("madeup"), vec![(Prayer::Fajr, 2)]);
 
-        log.set_backlog(Prayer::Fajr, 200, at);
         log.set_backlog(Prayer::Fajr, 150, at);
         assert_eq!(log.qaza_totals("backlog"), vec![(Prayer::Fajr, 150)]);
+    }
+
+    #[test]
+    fn a_make_up_settles_the_oldest_miss_before_the_backlog() {
+        let log = PrayerLog::in_memory().unwrap();
+        let at = Utc.with_ymd_and_hms(2026, 6, 15, 8, 30, 0).unwrap();
+        let older = date() - chrono::Duration::days(3);
+        log.set_backlog(Prayer::Fajr, 5, at);
+        log.set(date(), Prayer::Fajr, LoggedStatus::Missed, at);
+        log.set(older, Prayer::Fajr, LoggedStatus::Missed, at);
+        log.set(older, Prayer::Asr, LoggedStatus::Missed, at);
+
+        log.add_madeup(Prayer::Fajr, at);
+        assert_eq!(log.get(older, Prayer::Fajr), Some((LoggedStatus::MadeUp, at)));
+        assert_eq!(log.get(date(), Prayer::Fajr), Some((LoggedStatus::Missed, at)));
+        assert_eq!(log.get(older, Prayer::Asr), Some((LoggedStatus::Missed, at)));
+
+        log.add_madeup(Prayer::Fajr, at);
+        assert!(log.qaza_totals("madeup").is_empty());
+        log.add_madeup(Prayer::Fajr, at);
+        assert_eq!(log.qaza_totals("madeup"), vec![(Prayer::Fajr, 1)]);
+    }
+
+    #[test]
+    fn a_make_up_with_nothing_owed_is_not_kept() {
+        let log = PrayerLog::in_memory().unwrap();
+        let at = Utc.with_ymd_and_hms(2026, 6, 15, 8, 30, 0).unwrap();
+        log.add_madeup(Prayer::Fajr, at);
+        assert!(log.qaza_totals("madeup").is_empty());
+    }
+
+    #[test]
+    fn old_make_ups_are_given_their_days_once() {
+        let log = PrayerLog::in_memory().unwrap();
+        let at = Utc.with_ymd_and_hms(2026, 6, 15, 8, 30, 0).unwrap();
+        let earlier = date() - chrono::Duration::days(2);
+        let later = date() + chrono::Duration::days(5);
+        log.set(earlier, Prayer::Fajr, LoggedStatus::Missed, at);
+        log.set(later, Prayer::Fajr, LoggedStatus::Missed, at);
+
+        let connection = log.connection.into_inner().unwrap();
+        connection
+            .execute_batch(
+                "DELETE FROM meta WHERE key = 'make_ups_linked';
+                 INSERT INTO qaza_entries VALUES
+                    ('a', 'fajr', 'madeup', 1, '2026-06-15T08:30:00Z', '2026-06-15T08:30:00Z', 'd'),
+                    ('b', 'fajr', 'madeup', 1, '2026-06-15T08:31:00Z', '2026-06-15T08:31:00Z', 'd');",
+            )
+            .unwrap();
+
+        // The second has no miss it could have been for: the only one left
+        // came days after it.
+        let log = PrayerLog::from_connection(connection).unwrap();
+        assert_eq!(log.get(earlier, Prayer::Fajr), Some((LoggedStatus::MadeUp, at)));
+        assert_eq!(log.missed_counts(), vec![(Prayer::Fajr, 1)]);
+        assert_eq!(log.qaza_totals("madeup"), vec![(Prayer::Fajr, 1)]);
+
+        // Opening again leaves it alone, even with a miss it could now fit.
+        log.set(date(), Prayer::Fajr, LoggedStatus::Missed, at);
+        let log = PrayerLog::from_connection(log.connection.into_inner().unwrap()).unwrap();
+        assert_eq!(log.missed_counts(), vec![(Prayer::Fajr, 2)]);
     }
 
     #[test]

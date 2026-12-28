@@ -11,7 +11,7 @@ import CitySearch, { type Place } from "./CitySearch";
 import "./App.css";
 
 type PrayerKey = "fajr" | "zuhr" | "asr" | "maghrib" | "isha";
-type RowStatus = "prayed" | "missed" | "unlogged" | "upcoming" | "active" | "none";
+type RowStatus = "prayed" | "missed" | "made_up" | "unlogged" | "upcoming" | "active" | "none";
 
 type Focus = {
   prayer: PrayerKey;
