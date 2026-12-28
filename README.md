@@ -74,7 +74,8 @@ your city instead. It also starts at login, which you can turn off in Settings.
 - **Reminders that speed up.** Every 30 minutes, then every 15 in the last
   hour, then every 5 in the last 20 minutes. Log the prayer from the
   notification and they stop.
-- **A heads-up when each prayer starts**, with your jamaat time if you set one.
+- **A heads-up when each prayer starts**, with your Jumu'ah time on
+  Fridays if you set one.
 - **An honest record.** A prayer you never answered is *Unlogged*, not missed.
   Only you can mark one missed.
 - **The month at a glance.** See which prayer you tend to lose, and fix gaps in
@@ -83,7 +84,7 @@ your city instead. It also starts at login, which you can turn off in Settings.
   Each one settles your oldest missed day, which turns yellow in the month grid.
 - **Surah Mulk.** An optional nightly habit with its own streak.
 - **Your calculation.** Eleven methods, Hanafi or Shafi Asr, and per-prayer
-  minute shifts to match your masjid.
+  minute shifts to match your local timetable.
 
 ## Privacy
 

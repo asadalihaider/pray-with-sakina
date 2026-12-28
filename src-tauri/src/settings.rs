@@ -141,7 +141,7 @@ pub struct Settings {
     pub location: Option<Place>,
     pub adjustments: PrayerAdjustments,
     pub first_nudge: Vec<NudgeSetting>,
-    /// Friday's Zuhr keeps its own jamaat time.
+    /// Friday's jamaat time, when one is set. Otherwise Friday follows Zuhr.
     pub jumuah: Option<FirstNudge>,
     pub bedtime_hour: u32,
     pub bedtime_minute: u32,
@@ -266,7 +266,25 @@ fn folded(stored: serde_json::Value) -> Settings {
             }
         }
     }
-    serde_json::from_value(stored).unwrap_or_default()
+    let mut settings: Settings = serde_json::from_value(stored).unwrap_or_default();
+    drop_daily_jamaat_times(&mut settings);
+    settings
+}
+
+/// Puts a daily prayer set to a jamaat time back on its default offset.
+///
+/// Settings no longer offers one. Left in place it could be neither seen nor
+/// changed, and once the prayer times drifted past it the reminders for that
+/// prayer would stop without a word. Jumu'ah keeps its time.
+fn drop_daily_jamaat_times(settings: &mut Settings) {
+    let defaults = default_nudges();
+    for setting in &mut settings.first_nudge {
+        if matches!(setting.first_nudge, FirstNudge::JamaatTime { .. }) {
+            if let Some(default) = defaults.iter().find(|d| d.prayer == setting.prayer) {
+                setting.first_nudge = default.first_nudge;
+            }
+        }
+    }
 }
 
 pub fn save(log: &PrayerLog, settings: &Settings) {
@@ -389,6 +407,41 @@ mod tests {
             settings.first_nudge_for(Prayer::Zuhr, false),
             FirstNudge::OffsetMinutes { minutes: 60 }
         );
+    }
+
+    #[test]
+    fn a_stored_daily_jamaat_time_becomes_the_default_offset() {
+        let log = PrayerLog::in_memory().unwrap();
+        let mut old = Settings::for_tests();
+        let jumuah = FirstNudge::JamaatTime {
+            hour: 13,
+            minute: 30,
+        };
+        old.jumuah = Some(jumuah);
+        for setting in &mut old.first_nudge {
+            match setting.prayer {
+                Prayer::Fajr => {
+                    setting.first_nudge = FirstNudge::JamaatTime { hour: 6, minute: 15 }
+                }
+                Prayer::Asr => setting.first_nudge = FirstNudge::OffsetMinutes { minutes: 5 },
+                _ => {}
+            }
+        }
+        save(&log, &old);
+
+        load(&log);
+        // Read back raw, so this proves the change was written to disk.
+        let loaded: Settings = log.load_json(SETTINGS_KEY).unwrap();
+        assert_eq!(
+            loaded.first_nudge_for(Prayer::Fajr, false),
+            FirstNudge::OffsetMinutes { minutes: 20 }
+        );
+        // An offset the user chose is not touched, nor is Jumu'ah's time.
+        assert_eq!(
+            loaded.first_nudge_for(Prayer::Asr, false),
+            FirstNudge::OffsetMinutes { minutes: 5 }
+        );
+        assert_eq!(loaded.jumuah, Some(jumuah));
     }
 
     #[test]

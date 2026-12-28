@@ -3,7 +3,7 @@ use salah::{Configuration, Coordinates, Madhab, Method, Parameters, Prayer as Sa
 
 
 /// Per-prayer manual minute adjustments, applied on top of the calculation
-/// method, so users can match their masjid's posted times.
+/// method, for when a local timetable differs from it by a few minutes.
 #[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct PrayerAdjustments {

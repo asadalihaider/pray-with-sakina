@@ -669,13 +669,13 @@ fn notify(app: &AppHandle, due: &scheduler::DueNudge) {
 #[cfg(not(target_os = "macos"))]
 fn notify(_app: &AppHandle, _due: &scheduler::DueNudge) {}
 
-/// What a start notice says under its title: a nudge to get ready for the
-/// jamaat, with its time when one is set, rather than a second notice
-/// shortly before it.
+/// What a start notice says under its title: a nudge to get ready, with the
+/// Jumu'ah jamaat time when one is set. Anything else says nothing of a
+/// jamaat, since most prayers are prayed at home or at work.
 fn start_notice_body(jamaat: Option<chrono::NaiveTime>) -> String {
     match jamaat {
         Some(time) => format!("Jamaat at {}. Time to get ready.", time.format("%-I:%M %p")),
-        None => "Time to get ready for the jamaat.".to_string(),
+        None => "Time to get ready to pray.".to_string(),
     }
 }
 
@@ -1283,7 +1283,7 @@ mod tests {
     fn the_start_notice_names_the_jamaat_time_when_there_is_one() {
         let jamaat = chrono::NaiveTime::from_hms_opt(16, 30, 0);
         assert_eq!(start_notice_body(jamaat), "Jamaat at 4:30 PM. Time to get ready.");
-        assert_eq!(start_notice_body(None), "Time to get ready for the jamaat.");
+        assert_eq!(start_notice_body(None), "Time to get ready to pray.");
     }
 
     #[test]
