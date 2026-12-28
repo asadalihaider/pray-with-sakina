@@ -40,12 +40,12 @@ function label(prayer: PrayerKey) {
 /// "I miss prayers" into "I miss Fajr".
 function tally(days: DayStats[]) {
   return PRAYERS.map((prayer, row) => {
-    const counts = { prayed: 0, missed: 0, unlogged: 0 };
+    const counts = { prayed: 0, made_up: 0, missed: 0, unlogged: 0 };
     for (const day of days) {
       const status = day.statuses[row];
       if (status in counts) counts[status as keyof typeof counts] += 1;
     }
-    const total = counts.prayed + counts.missed + counts.unlogged;
+    const total = counts.prayed + counts.made_up + counts.missed + counts.unlogged;
     return { prayer, ...counts, total };
   });
 }
@@ -111,7 +111,7 @@ export default function Stats() {
     load(offset).catch(() => setView(null));
   }, [load, offset]);
 
-  const edit = async (status: "prayed" | "missed") => {
+  const edit = async (status: "prayed" | "missed" | "made_up") => {
     if (!selected || !view) return;
     // Filling a gap and correcting an answer are different jobs. Filling
     // moves on to the next gap, so a week's backlog is a run of single
@@ -145,6 +145,12 @@ export default function Stats() {
   };
 
   if (!view) return <div className="tab-body" />;
+
+  // Only a missed prayer can be made up, and Surah Mulk is never owed.
+  const selectedDay = view.days.find((day) => day.date === selected?.date);
+  const selectedStatus =
+    selected?.prayer && selectedDay ? statusAt(selectedDay, selected.row) : null;
+  const canMakeUp = selectedStatus === "missed" || selectedStatus === "made_up";
 
   return (
     <div className="tab-body">
@@ -233,7 +239,7 @@ export default function Stats() {
                   selected?.date === day.date && selected.row === row ? " is-selected" : ""
                 }`}
                 style={{ gridColumn: day.day + 1, gridRow: row + 1 }}
-                title={`${day.date} · ${PRAYERS[row]}`}
+                title={`${day.date} · ${PRAYERS[row]} · ${status.replace("_", " ")}`}
                 disabled={status === "upcoming"}
                 onClick={() =>
                   setSelected({
@@ -262,6 +268,12 @@ export default function Stats() {
               />
               <span
                 style={{
+                  width: `${row.total ? (row.made_up / row.total) * 100 : 0}%`,
+                  background: "var(--made-up)",
+                }}
+              />
+              <span
+                style={{
                   width: `${row.total ? (row.missed / row.total) * 100 : 0}%`,
                   background: "var(--missed)",
                 }}
@@ -283,7 +295,7 @@ export default function Stats() {
       {refused && <div className="row-note">{refused}</div>}
 
       {selected && (
-        <div className="cell-editor">
+        <div className={`cell-editor${canMakeUp ? " is-wrapped" : ""}`}>
           <span className="cell-editor-label">
             {selected.prayer === null
               ? "Surah Mulk"
@@ -293,6 +305,7 @@ export default function Stats() {
           <button onClick={() => edit("prayed")}>
             {selected.prayer === null ? "Recited" : "Prayed"}
           </button>
+          {canMakeUp && <button onClick={() => edit("made_up")}>Made up</button>}
           <button onClick={() => edit("missed")}>Missed</button>
           <button className="is-ghost" onClick={() => setSelected(null)}>
             ✕

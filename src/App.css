@@ -17,6 +17,7 @@
   --upcoming-fill: rgba(20, 22, 26, 0.04);
   --prayed: #3b9c6a;
   --missed: #cf4a3c;
+  --made-up: #e0ae1f;
 
   /* The parts of a form control the OS draws itself — the caret, the number
      spinners, the popup a select opens — follow this and not our variables.
@@ -44,6 +45,7 @@
     --upcoming-fill: rgba(255, 255, 255, 0.05);
     --prayed: #58c08b;
     --missed: #ef7263;
+    --made-up: #f2c94c;
 
     color-scheme: dark;
   }
@@ -66,6 +68,7 @@
     --upcoming-fill: rgba(255, 255, 255, 0.05);
     --prayed: #58c08b;
     --missed: #ef7263;
+    --made-up: #f2c94c;
 
     color-scheme: dark;
 }
@@ -267,6 +270,10 @@ body {
 
 .chip-missed {
   background: var(--missed);
+}
+
+.chip-made_up {
+  background: var(--made-up);
 }
 
 .chip-unlogged {
@@ -503,6 +510,11 @@ body {
   background: var(--missed);
 }
 
+/* Missed, then made up as Qaza: settled, but not prayed in its time. */
+.cell.is-made_up {
+  background: var(--made-up);
+}
+
 /* A solid fill reads at this size; a hairline outline did not. */
 .cell.is-unlogged {
   background: var(--unlogged-fill);
@@ -567,6 +579,15 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* A third answer leaves no room beside it for the prayer and its date. */
+.cell-editor.is-wrapped {
+  flex-wrap: wrap;
+}
+
+.cell-editor.is-wrapped .cell-editor-label {
+  flex-basis: 100%;
 }
 
 .cell-editor button {
