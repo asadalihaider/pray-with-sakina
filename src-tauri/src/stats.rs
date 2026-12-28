@@ -59,10 +59,9 @@ pub struct QazaRow {
     pub prayer: Prayer,
     pub label: &'static str,
     pub remaining: i64,
-    /// Made up so far, capped at what was owed, so that made up and
-    /// remaining always add up to the debt the bar is drawn against. Making
-    /// up more than that is possible — lowering a backlog after the fact —
-    /// but there is nothing for the extra to count towards.
+    /// Made up so far: the days marked so in the grid, plus make-ups against
+    /// the backlog. Those are capped at the backlog, which can be lowered
+    /// after the fact, so a spare one never cancels a day still missed.
     pub made_up: i64,
     pub backlog: i64,
 }
@@ -243,6 +242,8 @@ fn month_name(month: u32) -> &'static str {
 
 pub fn qaza(log: &PrayerLog) -> QazaView {
     let missed: HashMap<Prayer, i64> = log.missed_counts().into_iter().collect();
+    let settled: HashMap<Prayer, i64> =
+        log.status_counts(LoggedStatus::MadeUp).into_iter().collect();
     let backlog: HashMap<Prayer, i64> = log.qaza_totals("backlog").into_iter().collect();
     let madeup: HashMap<Prayer, i64> = log.qaza_totals("madeup").into_iter().collect();
 
@@ -253,15 +254,14 @@ pub fn qaza(log: &PrayerLog) -> QazaView {
     let rows: Vec<QazaRow> = Prayer::ALL
         .into_iter()
         .map(|prayer| {
-            let owed = missed.get(&prayer).copied().unwrap_or(0)
-                + backlog.get(&prayer).copied().unwrap_or(0);
-            let made_up = madeup.get(&prayer).copied().unwrap_or(0).min(owed);
+            let of = |counts: &HashMap<Prayer, i64>| counts.get(&prayer).copied().unwrap_or(0);
+            let from_backlog = of(&madeup).min(of(&backlog));
             QazaRow {
                 prayer,
                 label: today::label_for(prayer, NaiveDate::from_ymd_opt(2026, 1, 1).unwrap()),
-                remaining: owed - made_up,
-                made_up,
-                backlog: backlog.get(&prayer).copied().unwrap_or(0),
+                remaining: of(&missed) + of(&backlog) - from_backlog,
+                made_up: of(&settled) + from_backlog,
+                backlog: of(&backlog),
             }
         })
         .collect();
@@ -298,6 +298,43 @@ mod tests {
         let fajr = view.rows.iter().find(|r| r.prayer == Prayer::Fajr).unwrap();
         assert_eq!(fajr.remaining, 200);
         assert_eq!(view.total, 200);
+    }
+
+    #[test]
+    fn the_grid_and_the_ledger_never_disagree() {
+        let log = PrayerLog::in_memory().unwrap();
+        let day = |n| NaiveDate::from_ymd_opt(2026, 6, n).unwrap();
+        let fajr = |log: &PrayerLog| {
+            let row = qaza(log).rows.remove(0);
+            (row.made_up, row.remaining)
+        };
+        for n in 1..=3 {
+            log.set(day(n), Prayer::Fajr, LoggedStatus::Missed, at());
+        }
+        assert_eq!(fajr(&log), (0, 3));
+
+        // Marked missed by mistake: it was never owed.
+        log.set(day(3), Prayer::Fajr, LoggedStatus::Prayed, at());
+        assert_eq!(fajr(&log), (0, 2));
+
+        // Made up from the ledger, then the same day marked prayed. It comes
+        // off the count once, not twice.
+        log.add_madeup(Prayer::Fajr, at());
+        assert_eq!(fajr(&log), (1, 1));
+        log.set(day(1), Prayer::Fajr, LoggedStatus::Prayed, at());
+        assert_eq!(fajr(&log), (0, 1));
+
+        // Made up from the grid, and taken back.
+        log.set(day(2), Prayer::Fajr, LoggedStatus::MadeUp, at());
+        assert_eq!(fajr(&log), (1, 0));
+        log.set(day(2), Prayer::Fajr, LoggedStatus::Missed, at());
+        assert_eq!(fajr(&log), (0, 1));
+
+        // Settling everything leaves nothing over to hide the next miss.
+        log.add_madeup(Prayer::Fajr, at());
+        log.add_madeup(Prayer::Fajr, at());
+        log.set(day(4), Prayer::Fajr, LoggedStatus::Missed, at());
+        assert_eq!(fajr(&log), (1, 1));
     }
 
     #[test]
