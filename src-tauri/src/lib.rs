@@ -302,6 +302,12 @@ fn hide_panel(app: AppHandle) {
     }
 }
 
+#[cfg(windows)]
+fn quit(app: &AppHandle) {
+    notifier::withdraw_all();
+    app.exit(0);
+}
+
 /// Fires a reminder on demand, so the notification path can be checked
 /// without waiting for a prayer window. Debug builds only — it is a
 /// developer's tool, not a feature.
@@ -649,6 +655,10 @@ fn refresh_tray_title(app: &AppHandle) {
         // stale countdown sitting in the menu bar.
         Err(_) => "—".to_string(),
     };
+    // Windows has no room for text beside a tray icon, only a tooltip.
+    #[cfg(windows)]
+    let _ = tray.set_tooltip(Some(format!("Sakina\n{title}")));
+    #[cfg(not(windows))]
     let _ = tray.set_title(Some(title));
 }
 
@@ -1087,6 +1097,57 @@ fn toggle_popover(app: &AppHandle) {
     show_popover(app);
 }
 
+/// The tray icon as Windows expects it: a click for the panel, a right click
+/// for a menu with Quit in it.
+///
+/// It wears the app icon, not the bare star. That is drawn in black for
+/// macOS to recolour, and Windows recolours nothing, so on a dark taskbar it
+/// could not be seen.
+#[cfg(windows)]
+fn build_windows_tray(app: &AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::MouseButton;
+
+    let open = MenuItem::with_id(app, "open", "Open Sakina", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quit Sakina", true, None::<&str>)?;
+    let icon = app
+        .default_window_icon()
+        .cloned()
+        .unwrap_or_else(|| Image::new_owned(icon::star_rgba(ICON_SIZE), ICON_SIZE, ICON_SIZE));
+
+    TrayIconBuilder::with_id(TRAY_ID)
+        .icon(icon)
+        .menu(&Menu::with_items(app, &[&open, &quit_item])?)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show_popover(app),
+            "quit" => quit(app),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| match event {
+            TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } => toggle_popover(tray.app_handle()),
+            // The habit on Windows is to double click a tray icon to open
+            // it. The first click already did; hiding it here means the
+            // release that follows opens it again, not closes it.
+            TrayIconEvent::DoubleClick {
+                button: MouseButton::Left,
+                ..
+            } => {
+                let app = tray.app_handle();
+                if let Some(window) = popover(app) {
+                    let _ = window.hide();
+                }
+            }
+            _ => {}
+        })
+        .build(app)?;
+    Ok(())
+}
+
 /// Windows shows a notification's icon from a file, so one is written out
 /// next to the records.
 #[cfg(windows)]
@@ -1262,6 +1323,7 @@ pub fn run() {
             // instant a click needs it, but stable Tauri pins ^0.24. Owning
             // no menu at all reaches the same place and cannot break again:
             // Quit lives in Settings, where the rest of the app already is.
+            #[cfg(not(windows))]
             TrayIconBuilder::with_id(TRAY_ID)
                 .icon(Image::new_owned(
                     icon::star_rgba(ICON_SIZE),
@@ -1292,6 +1354,8 @@ pub fn run() {
                     _ => {}
                 })
                 .build(app)?;
+            #[cfg(windows)]
+            build_windows_tray(app.handle())?;
 
             apply_appearance(&app.handle().clone(), startup_theme);
 
