@@ -43,6 +43,7 @@ opt-level = 3
 strip = true
 
 [target.'cfg(windows)'.dependencies]
+tauri-plugin-single-instance = "2"
 windows = { version = "0.61", features = [
   "Data_Xml_Dom",
   "Foundation",

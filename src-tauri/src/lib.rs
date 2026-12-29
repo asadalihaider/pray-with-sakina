@@ -34,6 +34,8 @@ const ICON_SIZE: u32 = 44;
 /// The plan's scheduler cadence: a Rust loop, not a web view timer, so the
 /// OS cannot quietly throttle it while the app is idle.
 const TICK_SECONDS: u64 = 30;
+/// Passed to the app when Windows starts it at login.
+const AT_LOGIN: &str = "--at-login";
 
 struct AppState {
     settings: std::sync::RwLock<Settings>,
@@ -1159,12 +1161,22 @@ fn notification_icon(app: &AppHandle) -> Option<std::path::PathBuf> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Has to be the first plugin. Opening Sakina while it is running brings
+    // up the panel already there, not a second app with a second tray icon.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        show_popover(app);
+    }));
+
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
+            // Tells a start at login, which should be quiet, from the user
+            // opening the app, which should show them something.
+            if cfg!(windows) { Some(vec![AT_LOGIN]) } else { None },
         ))
         .invoke_handler(tauri::generate_handler![
             available_update,
@@ -1361,7 +1373,12 @@ pub fn run() {
 
             // On a first run the tray star alone is too quiet an invitation,
             // so the panel opens itself once to introduce the app.
-            if !onboarded {
+            //
+            // On Windows it opens whenever the user is the one who started
+            // it: a shortcut that appears to do nothing reads as broken.
+            let opened_by_hand =
+                cfg!(windows) && !std::env::args().any(|argument| argument == AT_LOGIN);
+            if !onboarded || opened_by_hand {
                 let handle = app.handle().clone();
                 let opener = handle.clone();
                 let _ = handle.run_on_main_thread(move || show_popover(&opener));
