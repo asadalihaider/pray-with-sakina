@@ -949,7 +949,7 @@ fn dismiss_on_focus_loss(app: AppHandle, window: &WebviewWindow) {
     });
 }
 
-/// The tray's Quit menu, shown on a double click.
+/// The tray's Quit menu, shown on a right click or a double click.
 ///
 /// Built and popped here rather than handed to `NSStatusItem`, because a
 /// menu attached to the status item is one AppKit will open by itself on a
@@ -1334,7 +1334,7 @@ pub fn run() {
             // Upstream 0.25 fixes this by attaching the menu only for the
             // instant a click needs it, but stable Tauri pins ^0.24. Owning
             // no menu at all reaches the same place and cannot break again:
-            // Quit lives in Settings, where the rest of the app already is.
+            // `show_quit_menu` builds one and pops it when it is asked for.
             #[cfg(not(windows))]
             TrayIconBuilder::with_id(TRAY_ID)
                 .icon(Image::new_owned(
@@ -1344,6 +1344,21 @@ pub fn run() {
                 ))
                 .icon_as_template(true)
                 .on_tray_icon_event(|tray, event| match event {
+                    // Where people look for Quit first. On release, like the
+                    // left click, so the menu does not open under a button
+                    // still held down and take its release as a choice.
+                    #[cfg(target_os = "macos")]
+                    TrayIconEvent::Click {
+                        button: tauri::tray::MouseButton::Right,
+                        button_state,
+                        position,
+                        ..
+                    } => {
+                        if button_state == MouseButtonState::Up {
+                            let app = tray.app_handle().clone();
+                            let _ = app.run_on_main_thread(move || show_quit_menu(position));
+                        }
+                    }
                     TrayIconEvent::Click {
                         button_state: MouseButtonState::Up,
                         ..
