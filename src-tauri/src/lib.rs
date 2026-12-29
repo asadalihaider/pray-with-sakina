@@ -486,8 +486,8 @@ fn get_stats(
 
 /// The version waiting on the releases page, if one is.
 ///
-/// There is no in-app nagging: this answers a question the panel asks once
-/// on open, and the panel is what decides whether to mention it.
+/// There is no in-app nagging: this answers a question the panel asks when
+/// it opens, and the panel is what decides whether to mention it.
 #[tauri::command]
 async fn available_update(app: AppHandle) -> Result<Option<String>, String> {
     use tauri_plugin_updater::UpdaterExt;
