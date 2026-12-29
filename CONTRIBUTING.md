@@ -25,6 +25,21 @@ schedule, the storage layer, the review floor, and the settings migrations:
 cd src-tauri && cargo test
 ```
 
+### On Windows
+
+Also needs the Microsoft C++ Build Tools, with the "Desktop development with
+C++" workload.
+
+```powershell
+npm install
+npm run tauri build
+```
+
+The installer lands in `src-tauri/target/release/bundle/nsis`. What differs from
+the Mac build is in `tauri.windows.conf.json`, which Tauri merges over
+`tauri.conf.json`. Setting an array there replaces the whole array, so the
+window is described in full in both.
+
 ### The signature is not optional
 
 `UNUserNotificationCenter` refuses an ad-hoc signed app outright: asking for
@@ -78,6 +93,9 @@ src-tauri/src/
                functions with no clock of their own, so tests can fix time
   scheduler.rs decides when a reminder is due
   notifier.rs  UNUserNotificationCenter: permission, delivery, the Prayed button
+  notifier_windows.rs
+               the same functions, through Windows toasts
+  presence.rs  whether anyone is there: locked, asleep, switched user
   store.rs     SQLite: prayer logs, Qaza entries, Surah Mulk, settings
   settings.rs  settings, and the migrations that got them here
   today.rs     builds what the Today tab shows
