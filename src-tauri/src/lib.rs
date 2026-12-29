@@ -293,6 +293,15 @@ fn open_notification_settings(app: AppHandle) {
     let _ = app;
 }
 
+/// Closes the panel from inside it, for the Escape key on Windows.
+#[tauri::command]
+fn hide_panel(app: AppHandle) {
+    if let Some(window) = popover(&app) {
+        remember_position(&app, &window);
+        let _ = window.hide();
+    }
+}
+
 /// Fires a reminder on demand, so the notification path can be checked
 /// without waiting for a prayer window. Debug builds only — it is a
 /// developer's tool, not a feature.
@@ -887,6 +896,47 @@ fn dismiss_on_outside_click(app: AppHandle) {
     std::mem::forget(handler);
 }
 
+/// Closes the panel when another window takes over.
+///
+/// On Windows focus is the right signal, unlike on macOS: the taskbar does
+/// not reveal itself by taking it. It is checked a moment later rather than
+/// on the event, because focus also passes between the window and the web
+/// view inside it.
+///
+/// Not before setup is finished. That screen sends a notification and may
+/// send the user to Settings, and closing behind either would lose their
+/// place.
+#[cfg(windows)]
+fn dismiss_on_focus_loss(app: AppHandle, window: &WebviewWindow) {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+
+    window.on_window_event(move |event| {
+        if !matches!(event, tauri::WindowEvent::Focused(false)) {
+            return;
+        }
+        let app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            let state = app.state::<AppState>();
+            if !state.settings.read().unwrap().onboarded {
+                return;
+            }
+            let Some(window) = popover(&app) else {
+                return;
+            };
+            // Safety: takes nothing and returns a handle that is only
+            // compared.
+            let front = unsafe { GetForegroundWindow() };
+            if window.hwnd().is_ok_and(|own| own.0 == front.0) || !window.is_visible().unwrap_or(false) {
+                return;
+            }
+            remember_position(&app, &window);
+            let _ = window.hide();
+            *state.dismissed_at.lock().unwrap() = Some(std::time::Instant::now());
+        });
+    });
+}
+
 /// The tray's Quit menu, shown on a double click.
 ///
 /// Built and popped here rather than handed to `NSStatusItem`, because a
@@ -1075,6 +1125,7 @@ pub fn run() {
             ask_for_reminders,
             open_notification_settings,
             log_mulk,
+            hide_panel,
             detect_location
         ])
         // Builder::setup replaces any previous hook rather than chaining, so
@@ -1195,6 +1246,8 @@ pub fn run() {
                 // `dismiss_on_outside_click`.
                 #[cfg(target_os = "macos")]
                 dismiss_on_outside_click(app.handle().clone());
+                #[cfg(windows)]
+                dismiss_on_focus_loss(app.handle().clone(), &window);
             }
 
             // No menu is attached to the tray icon, deliberately.
