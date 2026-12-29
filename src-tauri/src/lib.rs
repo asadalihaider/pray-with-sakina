@@ -1,7 +1,10 @@
 mod engine;
-/// macOS only, and declared that way: it is built on Apple's
-/// UserNotifications framework, which does not exist elsewhere.
+/// One implementation per system, with the same functions: Apple's
+/// UserNotifications on macOS, toasts on Windows.
 #[cfg(target_os = "macos")]
+mod notifier;
+#[cfg(windows)]
+#[path = "notifier_windows.rs"]
 mod notifier;
 mod icon;
 mod location;
@@ -90,6 +93,10 @@ fn log_prayer(
     let date = today::display_date(now, &state.settings.read().unwrap())
         .map_err(|error| error.message().to_string())?;
     state.log.set(date, prayer, status, now);
+    // A reminder waits on screen here until it is answered, and this was
+    // the answer.
+    #[cfg(windows)]
+    notifier::withdraw_reminders(&[store::prayer_name(prayer)], false);
 
     refresh_tray_title(&app);
     today::build_view(now, &state.settings.read().unwrap(), &state.log).map_err(|error| error.message().to_string())
@@ -185,7 +192,7 @@ fn save_settings(
 /// nothing.
 #[tauri::command]
 async fn send_test_reminder() -> Result<(), String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         return tauri::async_runtime::spawn_blocking(|| {
         // Asking first, because a reminder cannot be shown before the user
@@ -194,13 +201,20 @@ async fn send_test_reminder() -> Result<(), String> {
             match notifier::request() {
                 notifier::Permission::Granted => {}
                 notifier::Permission::Denied => {
+                    #[cfg(windows)]
+                    return Err(
+                        "Windows is blocking notifications for Sakina. Turn them back on in \
+                         notification settings and try again."
+                            .into(),
+                    );
+                    #[cfg(not(windows))]
                     return Err(
                         "macOS is blocking notifications for Sakina. Turn them back on in \
                          notification settings and try again."
                             .into(),
-                    )
+                    );
                 }
-                other => return Err(format!("macOS has not decided yet ({other:?}).")),
+                other => return Err(format!("Notifications are not available yet ({other:?}).")),
             }
             notifier::deliver(
                 "Sakina · test reminder",
@@ -210,8 +224,8 @@ async fn send_test_reminder() -> Result<(), String> {
         .await
         .unwrap_or_else(|_| Err("The reminder could not be sent.".into()));
     }
-    #[cfg(not(target_os = "macos"))]
-    Err("Reminders are only built for macOS so far.".into())
+    #[cfg(not(any(target_os = "macos", windows)))]
+    Err("Reminders are not built for this system yet.".into())
 }
 
 /// What macOS currently allows, so the UI can say something true rather
@@ -222,7 +236,7 @@ async fn send_test_reminder() -> Result<(), String> {
 /// request was dismissed rather than answered. Once macOS holds an answer,
 /// allowed or refused, `requestAuthorization` returns it without asking
 /// anyone, and System Settings is the only way to change it.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[tauri::command]
 async fn ask_for_reminders() -> notifier::Presentation {
     tauri::async_runtime::spawn_blocking(|| {
@@ -233,11 +247,11 @@ async fn ask_for_reminders() -> notifier::Presentation {
     .unwrap_or_default()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 #[tauri::command]
 async fn ask_for_reminders() {}
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[tauri::command]
 async fn reminder_permission() -> notifier::Presentation {
     tauri::async_runtime::spawn_blocking(notifier::presentation)
@@ -245,7 +259,7 @@ async fn reminder_permission() -> notifier::Presentation {
         .unwrap_or_default()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 #[tauri::command]
 async fn reminder_permission() -> () {}
 
@@ -270,7 +284,12 @@ fn open_notification_settings(app: AppHandle) {
             ))
             .spawn();
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        use tauri_plugin_opener::OpenerExt;
+        let _ = app.opener().open_url("ms-settings:notifications", None::<&str>);
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     let _ = app;
 }
 
@@ -660,7 +679,7 @@ fn float_over_every_space(window: &WebviewWindow) {
 /// macOS will not present a notification while the app that sent it is
 /// frontmost unless something says to, and it is what carries the button
 /// press back here.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn notify(app: &AppHandle, due: &scheduler::DueNudge) {
     let title = format!("{} · {} left", due.label, format_remaining(due.remaining_ms));
     let body = if due.ending_soon {
@@ -676,7 +695,7 @@ fn notify(app: &AppHandle, due: &scheduler::DueNudge) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn notify(_app: &AppHandle, _due: &scheduler::DueNudge) {}
 
 /// What a start notice says under its title: a nudge to get ready, with the
@@ -691,7 +710,7 @@ fn start_notice_body(jamaat: Option<chrono::NaiveTime>) -> String {
 
 /// Says a prayer's time has begun. A heads-up rather than a question, so it
 /// removes itself after a few seconds — see `notifier::announce`.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn announce_start(notice: &scheduler::StartNotice) {
     let title = format!("{} has started", notice.label);
     let body = start_notice_body(notice.jamaat);
@@ -700,7 +719,7 @@ fn announce_start(notice: &scheduler::StartNotice) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn announce_start(_notice: &scheduler::StartNotice) {}
 
 /// Someone is back at the Mac after being away since `since`.
@@ -709,7 +728,7 @@ fn announce_start(_notice: &scheduler::StartNotice) {}
 /// ended, and says in one notification how many ended unlogged. The prayer
 /// still open is left alone: its reminder still applies, and its nudges
 /// carry on from here.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn welcome_back(app: &AppHandle, since: chrono::DateTime<Utc>, now: chrono::DateTime<Utc>) {
     let state = app.state::<AppState>();
     let settings = state.settings.read().unwrap();
@@ -744,18 +763,18 @@ fn welcome_back(app: &AppHandle, since: chrono::DateTime<Utc>, now: chrono::Date
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn welcome_back(_app: &AppHandle, _since: chrono::DateTime<Utc>, _now: chrono::DateTime<Utc>) {}
 
 /// Asks whether Surah Mulk has been recited tonight.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn notify_mulk() {
     if let Err(error) = notifier::deliver_mulk_reminder("Surah Mulk", "Have you recited it tonight?") {
         eprintln!("sakina: a Surah Mulk reminder could not be shown: {error}");
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn notify_mulk() {}
 
 /// Development-only: fires a reminder immediately, since a real one can be
@@ -1018,6 +1037,15 @@ fn toggle_popover(app: &AppHandle) {
     show_popover(app);
 }
 
+/// Windows shows a notification's icon from a file, so one is written out
+/// next to the records.
+#[cfg(windows)]
+fn notification_icon(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let path = app.path().app_data_dir().ok()?.join("icon.png");
+    std::fs::write(&path, include_bytes!("../icons/128x128.png")).ok()?;
+    Some(path)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1090,15 +1118,16 @@ pub fn run() {
             // all, until it was quit. This stays for `tauri dev`, which runs
             // the binary without the bundle and so without its Info.plist.
             #[cfg(target_os = "macos")]
-            {
-                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
+            #[cfg(any(target_os = "macos", windows))]
+            {
                 // The delegate has to be in place before any notification
                 // arrives, so it goes in at startup rather than on first
                 // use. It is what presents a reminder while the panel is
                 // open, and what carries the button press back.
                 let acting = app.handle().clone();
-                notifier::install(move |act| {
+                let on_act = move |act| {
                     let app = acting.clone();
                     match act {
                         notifier::Act::Prayed(prayer) => {
@@ -1139,7 +1168,15 @@ pub fn run() {
                             });
                         }
                     }
-                });
+                };
+                #[cfg(target_os = "macos")]
+                notifier::install(on_act);
+                #[cfg(windows)]
+                notifier::install(
+                    &app.config().identifier,
+                    notification_icon(app.handle()).as_deref(),
+                    on_act,
+                );
             }
 
             if let Some(window) = app.get_webview_window("main") {
