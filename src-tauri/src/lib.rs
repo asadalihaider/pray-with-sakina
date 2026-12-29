@@ -486,20 +486,17 @@ fn get_stats(
 
 /// The version waiting on the releases page, if one is.
 ///
-/// There is no in-app nagging: this answers a question the panel asks once
-/// on open, and the panel is what decides whether to mention it.
+/// There is no in-app nagging: this answers a question the panel asks when
+/// it opens, and the panel is what decides whether to mention it.
 #[tauri::command]
 async fn available_update(app: AppHandle) -> Result<Option<String>, String> {
     use tauri_plugin_updater::UpdaterExt;
 
     let updater = app.updater().map_err(|error| error.to_string())?;
-    match updater.check().await {
-        Ok(Some(update)) => Ok(Some(update.version)),
-        Ok(None) => Ok(None),
-        // A machine that is offline, or a release page that is briefly
-        // unreachable, is not something to put on screen.
-        Err(_) => Ok(None),
-    }
+    // A check that could not be made is an error, not "nothing new": the panel
+    // asks again on its next open, and says nothing about it on screen.
+    let update = updater.check().await.map_err(|error| error.to_string())?;
+    Ok(update.map(|update| update.version))
 }
 
 /// Downloads the waiting update, installs it, and restarts into it.

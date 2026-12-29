@@ -103,9 +103,9 @@ from the app bundle — rebuilding or reinstalling will not touch your history.
 
 ## Updates
 
-Sakina checks for a new version when it starts, and when you open the panel if
-six hours have passed. Nothing installs until you press **Update and restart**,
-and every update is checked against a signing key built into the app.
+Sakina checks for a new version when it starts and each time you open the panel.
+Nothing installs until you press **Update and restart**, and every update is
+checked against a signing key built into the app.
 
 ## Known limitations
 
