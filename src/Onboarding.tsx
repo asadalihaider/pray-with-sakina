@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import CitySearch, { type Place } from "./CitySearch";
 import type { SettingsData } from "./Settings";
+import { isWindows } from "./platform";
 
 /// What macOS says it will do with a reminder. Read rather than assumed:
 /// whether one appears on screen is the user's setting, and the only honest
@@ -32,6 +33,37 @@ const METHODS: [string, string][] = [
 
 function label(prayer: PrayerKey) {
   return prayer[0].toUpperCase() + prayer.slice(1);
+}
+
+/// Windows needs less said. There is no prompt to answer and no style to
+/// choose, so either reminders work or they have been switched off.
+function WindowsReminders({
+  reminders,
+  sendError,
+}: {
+  reminders: Reminders | null;
+  sendError: string | null;
+}) {
+  if (reminders?.permission === "denied") {
+    return (
+      <div className="onboard-note onboard-aside is-error">
+        Windows is blocking Sakina's notifications, so nothing will reach
+        you. Open Windows settings below and turn notifications{" "}
+        <strong>on</strong>, for Sakina and at the top of the page.
+      </div>
+    );
+  }
+  if (sendError) {
+    return (
+      <div className="onboard-note onboard-aside is-error">{sendError}</div>
+    );
+  }
+  return (
+    <div className="onboard-note onboard-aside">
+      Reminders will wait on screen until you answer them. If you did not
+      see one, check that <strong>Do not disturb</strong> is off.
+    </div>
+  );
 }
 
 export default function Onboarding({
@@ -188,7 +220,9 @@ export default function Onboarding({
           {/* Dismissed rather than answered, which is the one case where
               the dialog can still be raised. Sending the user to System
               Settings here would be the wrong tool. */}
-          {reminders?.permission === "unasked" ? (
+          {isWindows ? (
+            <WindowsReminders reminders={reminders} sendError={sendError} />
+          ) : reminders?.permission === "unasked" ? (
             <>
               <div className="onboard-note onboard-aside">
                 macOS has not been asked yet — the dialog was closed without
@@ -237,7 +271,7 @@ export default function Onboarding({
               className="onboard-settings"
               onClick={() => invoke("open_notification_settings")}
             >
-              Open your Mac settings
+              {isWindows ? "Open Windows settings" : "Open your Mac settings"}
             </button>
           )}
         </div>
