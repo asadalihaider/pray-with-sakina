@@ -263,7 +263,11 @@ export default function App() {
     lastUpdateCheck.current = Date.now();
     invoke<string | null>("available_update")
       .then(setUpdate)
-      .catch(() => setUpdate(null));
+      .catch(() => {
+        // Offline, or the release page is briefly unreachable. Any update
+        // already found still stands, and the next open tries again.
+        lastUpdateCheck.current = 0;
+      });
   }, []);
 
   useEffect(() => {
