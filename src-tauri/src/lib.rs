@@ -338,7 +338,19 @@ fn apply_appearance(app: &AppHandle, theme: settings::Theme) {
     ns_window.setAppearance(appearance.as_deref());
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Keeps the window frame, and the menus Windows draws, in the panel's theme.
+#[cfg(windows)]
+fn apply_appearance(app: &AppHandle, theme: settings::Theme) {
+    if let Some(window) = popover(app) {
+        let _ = window.set_theme(match theme {
+            settings::Theme::System => None,
+            settings::Theme::Light => Some(tauri::Theme::Light),
+            settings::Theme::Dark => Some(tauri::Theme::Dark),
+        });
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn apply_appearance(_app: &AppHandle, _theme: settings::Theme) {}
 
 fn apply_autostart(app: &AppHandle, enabled: bool) {
@@ -353,6 +365,7 @@ fn apply_autostart(app: &AppHandle, enabled: bool) {
 }
 
 /// The pane holding the Location Services switch.
+#[cfg(target_os = "macos")]
 const LOCATION_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices";
 
@@ -894,6 +907,20 @@ fn show_quit_menu(at: tauri::PhysicalPosition<f64>) {
     }
 }
 
+/// Shortens the panel where the screen cannot hold all of it, such as a
+/// small laptop with its display scaled up. The lists inside scroll.
+#[cfg(windows)]
+fn fit_to_screen(window: &WebviewWindow) {
+    const WIDTH: f64 = 340.0;
+    const HEIGHT: f64 = 588.0;
+    const MARGIN: f64 = 16.0;
+
+    if let Ok(Some(monitor)) = window.current_monitor() {
+        let room = monitor.work_area().size.height as f64 / monitor.scale_factor() - MARGIN;
+        let _ = window.set_size(tauri::LogicalSize::new(WIDTH, HEIGHT.min(room)));
+    }
+}
+
 fn place_popover(app: &AppHandle, window: &WebviewWindow) {
     if let Some(previous) = *app.state::<AppState>().last_position.lock().unwrap() {
         let _ = window.set_position(previous);
@@ -947,6 +974,8 @@ fn show_popover_on(app: &AppHandle, tab: Option<&'static str>) {
     // a hidden window does not reliably stick, hence show first.
     #[cfg(target_os = "macos")]
     hide_for_fade(&window);
+    #[cfg(windows)]
+    fit_to_screen(&window);
     let _ = window.show();
     place_popover(app, &window);
     #[cfg(target_os = "macos")]
