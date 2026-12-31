@@ -70,7 +70,7 @@ your city instead. It also starts at login, which you can turn off in Settings.
 ## What it does
 
 - **Countdown in the menu bar.** The current prayer and the time left, like
-  `Maghrib · 1h 7m`.
+  `Maghrib · 1h 7m`. Click it for the panel, right-click it to quit.
 - **Reminders that speed up.** Every 30 minutes, then every 15 in the last
   hour, then every 5 in the last 20 minutes. Log the prayer from the
   notification and they stop.
@@ -118,10 +118,12 @@ These are real, and most of them are not fixable from inside an app.
 | Reminders only **wait on screen** if you pick **Alerts** | macOS defaults every app to *Banners*, which dismiss themselves after a few seconds. No API can change that default — the style belongs to you. Onboarding sends a test reminder and links straight to the setting. |
 | The panel does not appear over a **fullscreen app** | Apple's own SwiftUI `MenuBarExtra` has the same problem, and the documented `presentationOptions` workaround is ignored. |
 | An auto-hidden **menu bar** still hides behind the panel | macOS reveals it for the pointer or a real `NSMenu`, and a web view can be neither. |
-| The tray icon has **no right-click menu**; Quit is on a **double click** | `tray-icon` 0.24 attaches a menu to the status item permanently, and macOS 27 pops it on left click, swallowing every attempt to open the panel. The menu is built and shown by hand instead. |
 
-**macOS only.** The notification path is an empty stub on other platforms, so a
-Windows or Linux build would run without the feature it exists for.
+**Windows works, but has to be built from source** ([how](CONTRIBUTING.md#on-windows)).
+There is no Windows download yet, and it does not update itself. "Use my
+location" is Mac only, so search for your city, and Do not disturb holds
+reminders back. On Linux the notification path is an empty stub, so a build
+would run without the feature it exists for.
 
 ## Contributing
 

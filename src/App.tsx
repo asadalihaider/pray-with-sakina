@@ -8,6 +8,7 @@ import Qaza from "./Qaza";
 import Settings, { type SettingsData } from "./Settings";
 import Onboarding from "./Onboarding";
 import CitySearch, { type Place } from "./CitySearch";
+import { isWindows } from "./platform";
 import "./App.css";
 
 type PrayerKey = "fajr" | "zuhr" | "asr" | "maghrib" | "isha";
@@ -314,6 +315,15 @@ export default function App() {
       pending.then((unlisten) => unlisten());
     };
   }, [refresh, checkForUpdate]);
+
+  useEffect(() => {
+    if (!isWindows) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === "Escape") invoke("hide_panel");
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, []);
 
   const markPrayed = useCallback(async () => {
     if (!view) return;

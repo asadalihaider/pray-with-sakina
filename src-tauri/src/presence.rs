@@ -89,5 +89,128 @@ pub fn install(on_change: impl Fn() + Send + Sync + 'static) {
     observe(&distributed, &NSString::from_str("com.apple.screenIsUnlocked"), &LOCKED, false);
 }
 
-#[cfg(not(target_os = "macos"))]
+/// The same four on Windows, which sends them as messages to a window. The
+/// panel's own window belongs to Tauri, so this keeps an invisible one on a
+/// thread of its own.
+#[cfg(windows)]
+pub fn install(on_change: impl Fn() + Send + Sync + 'static) {
+    let _ = windows_messages::ON_CHANGE.set(Box::new(on_change));
+    std::thread::spawn(|| {
+        if let Err(error) = windows_messages::listen() {
+            eprintln!("sakina: cannot tell when the PC is locked or asleep: {error}");
+        }
+    });
+}
+
+#[cfg(windows)]
+mod windows_messages {
+    use std::sync::atomic::Ordering;
+    use std::sync::OnceLock;
+
+    use windows::core::w;
+    use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::Power::{
+        RegisterPowerSettingNotification, RegisterSuspendResumeNotification,
+        POWERBROADCAST_SETTING,
+    };
+    use windows::Win32::System::RemoteDesktop::{
+        WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
+    };
+    use windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
+        DEVICE_NOTIFY_WINDOW_HANDLE, HWND_MESSAGE, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND,
+        PBT_POWERSETTINGCHANGE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_POWERBROADCAST,
+        WM_WTSSESSION_CHANGE, WNDCLASSW, WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT,
+        WTS_REMOTE_CONNECT, WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    };
+
+    use super::{ASLEEP, LOCKED, SCREENS_ASLEEP, SWITCHED_OUT};
+
+    pub static ON_CHANGE: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+    pub fn listen() -> windows::core::Result<()> {
+        // Safety: the class name and procedure are static, and the window
+        // lives as long as this thread, which never leaves the loop below.
+        unsafe {
+            let instance = GetModuleHandleW(None)?.into();
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(receive),
+                hInstance: instance,
+                lpszClassName: w!("SakinaPresence"),
+                ..Default::default()
+            };
+            RegisterClassW(&class);
+            let window = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                class.lpszClassName,
+                w!(""),
+                WINDOW_STYLE(0),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                Some(instance),
+                None,
+            )?;
+
+            WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION)?;
+            let recipient = HANDLE(window.0);
+            RegisterSuspendResumeNotification(recipient, DEVICE_NOTIFY_WINDOW_HANDLE)?;
+            RegisterPowerSettingNotification(
+                recipient,
+                &GUID_CONSOLE_DISPLAY_STATE,
+                DEVICE_NOTIFY_WINDOW_HANDLE,
+            )?;
+
+            let mut message = MSG::default();
+            while GetMessageW(&mut message, None, 0, 0).as_bool() {
+                DispatchMessageW(&message);
+            }
+        }
+        Ok(())
+    }
+
+    unsafe extern "system" fn receive(
+        window: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        let event = wparam.0 as u32;
+        let change = match (message, event) {
+            (WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK) => Some((&LOCKED, true)),
+            (WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK) => Some((&LOCKED, false)),
+            (WM_WTSSESSION_CHANGE, WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT) => {
+                Some((&SWITCHED_OUT, true))
+            }
+            (WM_WTSSESSION_CHANGE, WTS_CONSOLE_CONNECT | WTS_REMOTE_CONNECT) => {
+                Some((&SWITCHED_OUT, false))
+            }
+            (WM_POWERBROADCAST, PBT_APMSUSPEND) => Some((&ASLEEP, true)),
+            (WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC) => Some((&ASLEEP, false)),
+            (WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE) => {
+                // Safety: for this event Windows passes a pointer to the
+                // setting. Only the display state was asked for, and its
+                // first byte is 0 when the display is off.
+                let setting = unsafe { &*(lparam.0 as *const POWERBROADCAST_SETTING) };
+                Some((&SCREENS_ASLEEP, setting.Data[0] == 0))
+            }
+            _ => None,
+        };
+        if let Some((flag, away)) = change {
+            if flag.swap(away, Ordering::Relaxed) != away {
+                if let Some(on_change) = ON_CHANGE.get() {
+                    on_change();
+                }
+            }
+        }
+        unsafe { DefWindowProcW(window, message, wparam, lparam) }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn install(_on_change: impl Fn() + Send + Sync + 'static) {}

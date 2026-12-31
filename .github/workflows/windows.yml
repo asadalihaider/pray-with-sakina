@@ -1,8 +1,8 @@
 # Checks that Sakina still compiles, passes its tests and packages on Windows.
 #
-# This is not a release. The installer it produces is unsigned, is attached
-# only to the workflow run, and has no reminders yet: the notification path is
-# still a stub outside macOS. It exists so the port can be tried on a real PC.
+# This is not a release. The installer it produces is unsigned and is attached
+# only to the workflow run, so a change can be tried on a real PC before it is
+# merged.
 name: Windows build
 
 on:

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { isWindows } from "./platform";
 
 export type Place = {
   name: string;
@@ -110,11 +111,15 @@ export default function CitySearch({
           {searching ? "…" : "Find"}
         </button>
       </div>
-      <div className="row">
-        <button className="small wide" onClick={useMyLocation} disabled={locating}>
-          {locating ? "Locating…" : "Use my location"}
-        </button>
-      </div>
+      {/* Built on Apple's CoreLocation, so there is nothing behind this
+          button on Windows. */}
+      {!isWindows && (
+        <div className="row">
+          <button className="small wide" onClick={useMyLocation} disabled={locating}>
+            {locating ? "Locating…" : "Use my location"}
+          </button>
+        </div>
+      )}
       {problem && <div className="row-note">{problem}</div>}
       {fetched && !problem && (
         <div className="row-note is-good">Current location found — {fetched}</div>

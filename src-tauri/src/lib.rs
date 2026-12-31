@@ -1,7 +1,10 @@
 mod engine;
-/// macOS only, and declared that way: it is built on Apple's
-/// UserNotifications framework, which does not exist elsewhere.
+/// One implementation per system, with the same functions: Apple's
+/// UserNotifications on macOS, toasts on Windows.
 #[cfg(target_os = "macos")]
+mod notifier;
+#[cfg(windows)]
+#[path = "notifier_windows.rs"]
 mod notifier;
 mod icon;
 mod location;
@@ -31,6 +34,8 @@ const ICON_SIZE: u32 = 44;
 /// The plan's scheduler cadence: a Rust loop, not a web view timer, so the
 /// OS cannot quietly throttle it while the app is idle.
 const TICK_SECONDS: u64 = 30;
+/// Passed to the app when Windows starts it at login.
+const AT_LOGIN: &str = "--at-login";
 
 struct AppState {
     settings: std::sync::RwLock<Settings>,
@@ -90,6 +95,10 @@ fn log_prayer(
     let date = today::display_date(now, &state.settings.read().unwrap())
         .map_err(|error| error.message().to_string())?;
     state.log.set(date, prayer, status, now);
+    // A reminder waits on screen here until it is answered, and this was
+    // the answer.
+    #[cfg(windows)]
+    notifier::withdraw_reminders(&[store::prayer_name(prayer)], false);
 
     refresh_tray_title(&app);
     today::build_view(now, &state.settings.read().unwrap(), &state.log).map_err(|error| error.message().to_string())
@@ -185,7 +194,7 @@ fn save_settings(
 /// nothing.
 #[tauri::command]
 async fn send_test_reminder() -> Result<(), String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         return tauri::async_runtime::spawn_blocking(|| {
         // Asking first, because a reminder cannot be shown before the user
@@ -194,13 +203,20 @@ async fn send_test_reminder() -> Result<(), String> {
             match notifier::request() {
                 notifier::Permission::Granted => {}
                 notifier::Permission::Denied => {
+                    #[cfg(windows)]
+                    return Err(
+                        "Windows is blocking notifications for Sakina. Turn them back on in \
+                         notification settings and try again."
+                            .into(),
+                    );
+                    #[cfg(not(windows))]
                     return Err(
                         "macOS is blocking notifications for Sakina. Turn them back on in \
                          notification settings and try again."
                             .into(),
-                    )
+                    );
                 }
-                other => return Err(format!("macOS has not decided yet ({other:?}).")),
+                other => return Err(format!("Notifications are not available yet ({other:?}).")),
             }
             notifier::deliver(
                 "Sakina · test reminder",
@@ -210,8 +226,8 @@ async fn send_test_reminder() -> Result<(), String> {
         .await
         .unwrap_or_else(|_| Err("The reminder could not be sent.".into()));
     }
-    #[cfg(not(target_os = "macos"))]
-    Err("Reminders are only built for macOS so far.".into())
+    #[cfg(not(any(target_os = "macos", windows)))]
+    Err("Reminders are not built for this system yet.".into())
 }
 
 /// What macOS currently allows, so the UI can say something true rather
@@ -222,7 +238,7 @@ async fn send_test_reminder() -> Result<(), String> {
 /// request was dismissed rather than answered. Once macOS holds an answer,
 /// allowed or refused, `requestAuthorization` returns it without asking
 /// anyone, and System Settings is the only way to change it.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[tauri::command]
 async fn ask_for_reminders() -> notifier::Presentation {
     tauri::async_runtime::spawn_blocking(|| {
@@ -233,11 +249,11 @@ async fn ask_for_reminders() -> notifier::Presentation {
     .unwrap_or_default()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 #[tauri::command]
 async fn ask_for_reminders() {}
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[tauri::command]
 async fn reminder_permission() -> notifier::Presentation {
     tauri::async_runtime::spawn_blocking(notifier::presentation)
@@ -245,7 +261,7 @@ async fn reminder_permission() -> notifier::Presentation {
         .unwrap_or_default()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 #[tauri::command]
 async fn reminder_permission() -> () {}
 
@@ -270,8 +286,28 @@ fn open_notification_settings(app: AppHandle) {
             ))
             .spawn();
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        use tauri_plugin_opener::OpenerExt;
+        let _ = app.opener().open_url("ms-settings:notifications", None::<&str>);
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     let _ = app;
+}
+
+/// Closes the panel from inside it, for the Escape key on Windows.
+#[tauri::command]
+fn hide_panel(app: AppHandle) {
+    if let Some(window) = popover(&app) {
+        remember_position(&app, &window);
+        let _ = window.hide();
+    }
+}
+
+#[cfg(windows)]
+fn quit(app: &AppHandle) {
+    notifier::withdraw_all();
+    app.exit(0);
 }
 
 /// Fires a reminder on demand, so the notification path can be checked
@@ -338,7 +374,19 @@ fn apply_appearance(app: &AppHandle, theme: settings::Theme) {
     ns_window.setAppearance(appearance.as_deref());
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Keeps the window frame, and the menus Windows draws, in the panel's theme.
+#[cfg(windows)]
+fn apply_appearance(app: &AppHandle, theme: settings::Theme) {
+    if let Some(window) = popover(app) {
+        let _ = window.set_theme(match theme {
+            settings::Theme::System => None,
+            settings::Theme::Light => Some(tauri::Theme::Light),
+            settings::Theme::Dark => Some(tauri::Theme::Dark),
+        });
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn apply_appearance(_app: &AppHandle, _theme: settings::Theme) {}
 
 fn apply_autostart(app: &AppHandle, enabled: bool) {
@@ -353,6 +401,7 @@ fn apply_autostart(app: &AppHandle, enabled: bool) {
 }
 
 /// The pane holding the Location Services switch.
+#[cfg(target_os = "macos")]
 const LOCATION_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices";
 
@@ -608,6 +657,10 @@ fn refresh_tray_title(app: &AppHandle) {
         // stale countdown sitting in the menu bar.
         Err(_) => "—".to_string(),
     };
+    // Windows has no room for text beside a tray icon, only a tooltip.
+    #[cfg(windows)]
+    let _ = tray.set_tooltip(Some(format!("Sakina\n{title}")));
+    #[cfg(not(windows))]
     let _ = tray.set_title(Some(title));
 }
 
@@ -647,7 +700,7 @@ fn float_over_every_space(window: &WebviewWindow) {
 /// macOS will not present a notification while the app that sent it is
 /// frontmost unless something says to, and it is what carries the button
 /// press back here.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn notify(app: &AppHandle, due: &scheduler::DueNudge) {
     let title = format!("{} · {} left", due.label, format_remaining(due.remaining_ms));
     let body = if due.ending_soon {
@@ -663,7 +716,7 @@ fn notify(app: &AppHandle, due: &scheduler::DueNudge) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn notify(_app: &AppHandle, _due: &scheduler::DueNudge) {}
 
 /// What a start notice says under its title: a nudge to get ready, with the
@@ -678,7 +731,7 @@ fn start_notice_body(jamaat: Option<chrono::NaiveTime>) -> String {
 
 /// Says a prayer's time has begun. A heads-up rather than a question, so it
 /// removes itself after a few seconds — see `notifier::announce`.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn announce_start(notice: &scheduler::StartNotice) {
     let title = format!("{} has started", notice.label);
     let body = start_notice_body(notice.jamaat);
@@ -687,7 +740,7 @@ fn announce_start(notice: &scheduler::StartNotice) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn announce_start(_notice: &scheduler::StartNotice) {}
 
 /// Someone is back at the Mac after being away since `since`.
@@ -696,7 +749,7 @@ fn announce_start(_notice: &scheduler::StartNotice) {}
 /// ended, and says in one notification how many ended unlogged. The prayer
 /// still open is left alone: its reminder still applies, and its nudges
 /// carry on from here.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn welcome_back(app: &AppHandle, since: chrono::DateTime<Utc>, now: chrono::DateTime<Utc>) {
     let state = app.state::<AppState>();
     let settings = state.settings.read().unwrap();
@@ -731,18 +784,18 @@ fn welcome_back(app: &AppHandle, since: chrono::DateTime<Utc>, now: chrono::Date
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn welcome_back(_app: &AppHandle, _since: chrono::DateTime<Utc>, _now: chrono::DateTime<Utc>) {}
 
 /// Asks whether Surah Mulk has been recited tonight.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn notify_mulk() {
     if let Err(error) = notifier::deliver_mulk_reminder("Surah Mulk", "Have you recited it tonight?") {
         eprintln!("sakina: a Surah Mulk reminder could not be shown: {error}");
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn notify_mulk() {}
 
 /// Development-only: fires a reminder immediately, since a real one can be
@@ -855,7 +908,48 @@ fn dismiss_on_outside_click(app: AppHandle) {
     std::mem::forget(handler);
 }
 
-/// The tray's Quit menu, shown on a double click.
+/// Closes the panel when another window takes over.
+///
+/// On Windows focus is the right signal, unlike on macOS: the taskbar does
+/// not reveal itself by taking it. It is checked a moment later rather than
+/// on the event, because focus also passes between the window and the web
+/// view inside it.
+///
+/// Not before setup is finished. That screen sends a notification and may
+/// send the user to Settings, and closing behind either would lose their
+/// place.
+#[cfg(windows)]
+fn dismiss_on_focus_loss(app: AppHandle, window: &WebviewWindow) {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+
+    window.on_window_event(move |event| {
+        if !matches!(event, tauri::WindowEvent::Focused(false)) {
+            return;
+        }
+        let app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            let state = app.state::<AppState>();
+            if !state.settings.read().unwrap().onboarded {
+                return;
+            }
+            let Some(window) = popover(&app) else {
+                return;
+            };
+            // Safety: takes nothing and returns a handle that is only
+            // compared.
+            let front = unsafe { GetForegroundWindow() };
+            if window.hwnd().is_ok_and(|own| own.0 == front.0) || !window.is_visible().unwrap_or(false) {
+                return;
+            }
+            remember_position(&app, &window);
+            let _ = window.hide();
+            *state.dismissed_at.lock().unwrap() = Some(std::time::Instant::now());
+        });
+    });
+}
+
+/// The tray's Quit menu, shown on a right click or a double click.
 ///
 /// Built and popped here rather than handed to `NSStatusItem`, because a
 /// menu attached to the status item is one AppKit will open by itself on a
@@ -891,6 +985,20 @@ fn show_quit_menu(at: tauri::PhysicalPosition<f64>) {
             .unwrap_or(at.y);
 
         menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(at.x, flipped), None);
+    }
+}
+
+/// Shortens the panel where the screen cannot hold all of it, such as a
+/// small laptop with its display scaled up. The lists inside scroll.
+#[cfg(windows)]
+fn fit_to_screen(window: &WebviewWindow) {
+    const WIDTH: f64 = 340.0;
+    const HEIGHT: f64 = 588.0;
+    const MARGIN: f64 = 16.0;
+
+    if let Ok(Some(monitor)) = window.current_monitor() {
+        let room = monitor.work_area().size.height as f64 / monitor.scale_factor() - MARGIN;
+        let _ = window.set_size(tauri::LogicalSize::new(WIDTH, HEIGHT.min(room)));
     }
 }
 
@@ -947,6 +1055,8 @@ fn show_popover_on(app: &AppHandle, tab: Option<&'static str>) {
     // a hidden window does not reliably stick, hence show first.
     #[cfg(target_os = "macos")]
     hide_for_fade(&window);
+    #[cfg(windows)]
+    fit_to_screen(&window);
     let _ = window.show();
     place_popover(app, &window);
     #[cfg(target_os = "macos")]
@@ -989,14 +1099,84 @@ fn toggle_popover(app: &AppHandle) {
     show_popover(app);
 }
 
+/// The tray icon as Windows expects it: a click for the panel, a right click
+/// for a menu with Quit in it.
+///
+/// It wears the app icon, not the bare star. That is drawn in black for
+/// macOS to recolour, and Windows recolours nothing, so on a dark taskbar it
+/// could not be seen.
+#[cfg(windows)]
+fn build_windows_tray(app: &AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::MouseButton;
+
+    let open = MenuItem::with_id(app, "open", "Open Sakina", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quit Sakina", true, None::<&str>)?;
+    let icon = app
+        .default_window_icon()
+        .cloned()
+        .unwrap_or_else(|| Image::new_owned(icon::star_rgba(ICON_SIZE), ICON_SIZE, ICON_SIZE));
+
+    TrayIconBuilder::with_id(TRAY_ID)
+        .icon(icon)
+        .menu(&Menu::with_items(app, &[&open, &quit_item])?)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show_popover(app),
+            "quit" => quit(app),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| match event {
+            TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } => toggle_popover(tray.app_handle()),
+            // The habit on Windows is to double click a tray icon to open
+            // it. The first click already did; hiding it here means the
+            // release that follows opens it again, not closes it.
+            TrayIconEvent::DoubleClick {
+                button: MouseButton::Left,
+                ..
+            } => {
+                let app = tray.app_handle();
+                if let Some(window) = popover(app) {
+                    let _ = window.hide();
+                }
+            }
+            _ => {}
+        })
+        .build(app)?;
+    Ok(())
+}
+
+/// Windows shows a notification's icon from a file, so one is written out
+/// next to the records.
+#[cfg(windows)]
+fn notification_icon(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let path = app.path().app_data_dir().ok()?.join("icon.png");
+    std::fs::write(&path, include_bytes!("../icons/128x128.png")).ok()?;
+    Some(path)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Has to be the first plugin. Opening Sakina while it is running brings
+    // up the panel already there, not a second app with a second tray icon.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        show_popover(app);
+    }));
+
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
+            // Tells a start at login, which should be quiet, from the user
+            // opening the app, which should show them something.
+            if cfg!(windows) { Some(vec![AT_LOGIN]) } else { None },
         ))
         .invoke_handler(tauri::generate_handler![
             available_update,
@@ -1018,6 +1198,7 @@ pub fn run() {
             ask_for_reminders,
             open_notification_settings,
             log_mulk,
+            hide_panel,
             detect_location
         ])
         // Builder::setup replaces any previous hook rather than chaining, so
@@ -1061,15 +1242,16 @@ pub fn run() {
             // all, until it was quit. This stays for `tauri dev`, which runs
             // the binary without the bundle and so without its Info.plist.
             #[cfg(target_os = "macos")]
-            {
-                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
+            #[cfg(any(target_os = "macos", windows))]
+            {
                 // The delegate has to be in place before any notification
                 // arrives, so it goes in at startup rather than on first
                 // use. It is what presents a reminder while the panel is
                 // open, and what carries the button press back.
                 let acting = app.handle().clone();
-                notifier::install(move |act| {
+                let on_act = move |act| {
                     let app = acting.clone();
                     match act {
                         notifier::Act::Prayed(prayer) => {
@@ -1110,7 +1292,15 @@ pub fn run() {
                             });
                         }
                     }
-                });
+                };
+                #[cfg(target_os = "macos")]
+                notifier::install(on_act);
+                #[cfg(windows)]
+                notifier::install(
+                    &app.config().identifier,
+                    notification_icon(app.handle()).as_deref(),
+                    on_act,
+                );
             }
 
             if let Some(window) = app.get_webview_window("main") {
@@ -1129,6 +1319,8 @@ pub fn run() {
                 // `dismiss_on_outside_click`.
                 #[cfg(target_os = "macos")]
                 dismiss_on_outside_click(app.handle().clone());
+                #[cfg(windows)]
+                dismiss_on_focus_loss(app.handle().clone(), &window);
             }
 
             // No menu is attached to the tray icon, deliberately.
@@ -1142,7 +1334,8 @@ pub fn run() {
             // Upstream 0.25 fixes this by attaching the menu only for the
             // instant a click needs it, but stable Tauri pins ^0.24. Owning
             // no menu at all reaches the same place and cannot break again:
-            // Quit lives in Settings, where the rest of the app already is.
+            // `show_quit_menu` builds one and pops it when it is asked for.
+            #[cfg(not(windows))]
             TrayIconBuilder::with_id(TRAY_ID)
                 .icon(Image::new_owned(
                     icon::star_rgba(ICON_SIZE),
@@ -1151,6 +1344,21 @@ pub fn run() {
                 ))
                 .icon_as_template(true)
                 .on_tray_icon_event(|tray, event| match event {
+                    // Where people look for Quit first. On release, like the
+                    // left click, so the menu does not open under a button
+                    // still held down and take its release as a choice.
+                    #[cfg(target_os = "macos")]
+                    TrayIconEvent::Click {
+                        button: tauri::tray::MouseButton::Right,
+                        button_state,
+                        position,
+                        ..
+                    } => {
+                        if button_state == MouseButtonState::Up {
+                            let app = tray.app_handle().clone();
+                            let _ = app.run_on_main_thread(move || show_quit_menu(position));
+                        }
+                    }
                     TrayIconEvent::Click {
                         button_state: MouseButtonState::Up,
                         ..
@@ -1173,12 +1381,19 @@ pub fn run() {
                     _ => {}
                 })
                 .build(app)?;
+            #[cfg(windows)]
+            build_windows_tray(app.handle())?;
 
             apply_appearance(&app.handle().clone(), startup_theme);
 
             // On a first run the tray star alone is too quiet an invitation,
             // so the panel opens itself once to introduce the app.
-            if !onboarded {
+            //
+            // On Windows it opens whenever the user is the one who started
+            // it: a shortcut that appears to do nothing reads as broken.
+            let opened_by_hand =
+                cfg!(windows) && !std::env::args().any(|argument| argument == AT_LOGIN);
+            if !onboarded || opened_by_hand {
                 let handle = app.handle().clone();
                 let opener = handle.clone();
                 let _ = handle.run_on_main_thread(move || show_popover(&opener));

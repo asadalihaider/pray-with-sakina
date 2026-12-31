@@ -13,6 +13,8 @@
   /* A veil over the vibrancy: the frosted material alone leaves text
      competing with whatever is behind the window. */
   --veil: rgba(255, 255, 255, 0.55);
+  /* Windows has no frosted material behind the panel, so there it is solid. */
+  --panel: #f7f8fa;
   --unlogged-fill: rgba(20, 22, 26, 0.13);
   --upcoming-fill: rgba(20, 22, 26, 0.04);
   --prayed: #3b9c6a;
@@ -41,6 +43,7 @@
     --hairline: rgba(255, 255, 255, 0.09);
     --surface: rgba(255, 255, 255, 0.06);
     --veil: rgba(22, 24, 30, 0.5);
+    --panel: #1b1d23;
     --unlogged-fill: rgba(255, 255, 255, 0.14);
     --upcoming-fill: rgba(255, 255, 255, 0.05);
     --prayed: #58c08b;
@@ -64,6 +67,7 @@
     --hairline: rgba(255, 255, 255, 0.09);
     --surface: rgba(255, 255, 255, 0.06);
     --veil: rgba(22, 24, 30, 0.5);
+    --panel: #1b1d23;
     --unlogged-fill: rgba(255, 255, 255, 0.14);
     --upcoming-fill: rgba(255, 255, 255, 0.05);
     --prayed: #58c08b;
@@ -1293,4 +1297,34 @@ body {
   flex: none;
   padding: 4px 10px;
   font-size: 12px;
+}
+
+/* ---------- Windows ---------- */
+
+/* Windows rounds the window itself. */
+:root[data-platform="windows"] .popover {
+  background: var(--panel);
+  border-radius: 0;
+}
+
+/* The scrollbar Windows draws takes a column of its own, with arrows. This
+   is a thin thumb and nothing else. */
+:root[data-platform="windows"] ::-webkit-scrollbar {
+  width: 8px;
+}
+
+:root[data-platform="windows"] ::-webkit-scrollbar-thumb {
+  background: var(--unlogged-fill);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: 4px;
+}
+
+:root[data-platform="windows"] ::-webkit-scrollbar-thumb:hover {
+  background-color: var(--text-faint);
+}
+
+/* The time picker here has an icon and AM or PM beside the digits. */
+:root[data-platform="windows"] input.minutes[type="time"] {
+  width: 104px;
 }
