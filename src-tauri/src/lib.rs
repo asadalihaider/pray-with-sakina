@@ -956,8 +956,24 @@ fn dismiss_on_focus_loss(app: AppHandle, window: &WebviewWindow) {
 /// single click — see the tray builder. The item's action is `terminate:`
 /// with no target, so it travels the responder chain to NSApplication and
 /// needs no class of our own.
+///
+/// Queued rather than shown at once. A tray click is handled inside Tauri's
+/// event loop, which holds a lock until the handler returns, and quitting
+/// takes that same lock. A menu opened from inside the handler therefore
+/// freezes the app the moment Quit is chosen, with its icon still in the
+/// menu bar. The main queue runs this once the handler is done.
 #[cfg(target_os = "macos")]
 fn show_quit_menu(icon: tauri::Rect) {
+    use objc2_foundation::NSOperationQueue;
+
+    let block = block2::RcBlock::new(move || pop_quit_menu(icon));
+    // Safety: the main queue runs the block on the main thread, and all it
+    // holds is a plain rectangle.
+    unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&block) };
+}
+
+#[cfg(target_os = "macos")]
+fn pop_quit_menu(icon: tauri::Rect) {
     use objc2::{sel, MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{NSEvent, NSMenu, NSMenuItem, NSScreen};
     use objc2_foundation::{NSPoint, NSString};
@@ -1378,8 +1394,7 @@ pub fn run() {
                         ..
                     } => {
                         if button_state == MouseButtonState::Up {
-                            let app = tray.app_handle().clone();
-                            let _ = app.run_on_main_thread(move || show_quit_menu(rect));
+                            show_quit_menu(rect);
                         }
                     }
                     TrayIconEvent::Click {
