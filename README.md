@@ -1,9 +1,10 @@
 # Sakina
 
-**A Mac menu bar app that keeps asking until you've prayed.**
+**A menu bar app for Mac and Windows that keeps asking until you've prayed.**
 
 [![Latest release](https://img.shields.io/github/v/release/asadalihaider/pray-with-sakina)][latest]
 ![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black)
+![Windows 10+](https://img.shields.io/badge/Windows-10%2B-blue)
 [![MIT licence](https://img.shields.io/github/license/asadalihaider/pray-with-sakina)](LICENSE)
 
 ![Asr is running out while someone codes. Sakina asks if they have prayed, one click logs it, and the panel shows the day, the month and the qaza count.](docs/demo.gif)
@@ -22,6 +23,10 @@ out, and goes quiet the moment you say you've prayed.
 
 ## Install
 
+Free, open source, no account.
+
+### Mac
+
 Paste this into Terminal. It downloads the latest release into Applications
 and opens it:
 
@@ -30,7 +35,7 @@ curl -L https://github.com/asadalihaider/pray-with-sakina/releases/latest/downlo
   | tar -xf - -C /Applications && open /Applications/Sakina.app
 ```
 
-Free, open source, no account. Needs macOS 13 or later, Apple silicon or Intel.
+Needs macOS 13 or later, Apple silicon or Intel.
 
 <details>
 <summary><b>Homebrew, or a normal download</b></summary>
@@ -59,18 +64,34 @@ does not add that mark. The code is all here if you would rather read it or
 
 </details>
 
+### Windows
+
+Download [`Sakina-Setup.exe`][windows] and run it. Needs 64-bit Windows 10 or
+later.
+
+Windows may say it *"protected your PC"*, because the installer is not signed
+with a paid certificate. Click **More info**, then **Run anyway**.
+
+Sakina lives in the taskbar's notification area, next to the clock. Windows
+tends to tuck new icons behind the **^** arrow there; drag it out to keep the
+countdown in reach.
+
+### First run
+
 On first run Sakina asks for **notifications**, which are most of the app, and
 offers to use your **location** to work out prayer times. You can search for
-your city instead. It also starts at login, which you can turn off in Settings.
+your city instead, which is the only way on Windows. It also starts at login,
+which you can turn off in Settings.
 
 > [!TIP]
-> Set Sakina's notification style to **Alerts** when onboarding offers it.
-> Reminders then wait on screen instead of vanishing after a few seconds.
+> On a Mac, set Sakina's notification style to **Alerts** when onboarding offers
+> it. Reminders then wait on screen instead of vanishing after a few seconds.
 
 ## What it does
 
 - **Countdown in the menu bar.** The current prayer and the time left, like
-  `Maghrib · 1h 7m`. Click it for the panel, right-click it to quit.
+  `Maghrib · 1h 7m`. Click it for the panel, right-click it to quit. On
+  Windows, point at the icon to see it.
 - **Reminders that speed up.** Every 30 minutes, then every 15 in the last
   hour, then every 5 in the last 20 minutes. Log the prayer from the
   notification and they stop.
@@ -88,18 +109,19 @@ your city instead. It also starts at login, which you can turn off in Settings.
 
 ## Privacy
 
-No account, no analytics. Your prayer records stay in a file on your Mac. There
-are two ways to set your location:
+No account, no analytics. Your prayer records stay in a file on your computer.
+There are two ways to set your location:
 
 - **Search a city** — the text you type goes to Open-Meteo's keyless geocoder,
   which returns coordinates and an IANA timezone. Your position does not.
-- **Use my location** — CoreLocation resolves position from nearby Wi-Fi, since
-  a Mac has no GPS. The timezone comes from the system clock, and the city name
+- **Use my location** (Mac only) — CoreLocation resolves position from nearby
+  Wi-Fi, since a Mac has no GPS. The timezone comes from the system clock, and the city name
   from Apple's own geocoder, which already holds the coordinates.
 
-Everything is stored at
-`~/Library/Application Support/dev.asadalihaider.sakina/sakina.db`, separate
-from the app bundle — rebuilding or reinstalling will not touch your history.
+Everything is stored in `sakina.db`, separate from the app itself, under
+`~/Library/Application Support/dev.asadalihaider.sakina` on a Mac and
+`%APPDATA%\dev.asadalihaider.sakina` on Windows — rebuilding or
+reinstalling will not touch your history.
 
 ## Updates
 
@@ -111,6 +133,8 @@ checked against a signing key built into the app.
 
 These are real, and most of them are not fixable from inside an app.
 
+### Mac
+
 | | |
 |---|---|
 | Reminders are suppressed during **Focus / Do Not Disturb** | macOS only allows an app past Focus with the Time Sensitive entitlement, which needs a paid developer account and the user opting in. Not something a setting can force. |
@@ -119,11 +143,16 @@ These are real, and most of them are not fixable from inside an app.
 | The panel does not appear over a **fullscreen app** | Apple's own SwiftUI `MenuBarExtra` has the same problem, and the documented `presentationOptions` workaround is ignored. |
 | An auto-hidden **menu bar** still hides behind the panel | macOS reveals it for the pointer or a real `NSMenu`, and a web view can be neither. |
 
-**Windows works, but has to be built from source** ([how](CONTRIBUTING.md#on-windows)).
-There is no Windows download yet, and it does not update itself. "Use my
-location" is Mac only, so search for your city, and Do not disturb holds
-reminders back. On Linux the notification path is an empty stub, so a build
-would run without the feature it exists for.
+### Windows
+
+| | |
+|---|---|
+| Reminders are held back during **Do not disturb** | Turn it off, or they wait in the notification centre. |
+| The installer is **not signed** with a Windows certificate | See [Install](#windows). Updates are still checked against Sakina's own key. |
+| There is no **Use my location** | It is built on Apple's CoreLocation. Search for your city instead. |
+
+**Not on Linux.** The notification path is an empty stub there, so a build would
+run without the feature it exists for.
 
 ## Contributing
 
@@ -140,3 +169,4 @@ find it.
 MIT. See [LICENSE](LICENSE).
 
 [latest]: https://github.com/asadalihaider/pray-with-sakina/releases/latest
+[windows]: https://github.com/asadalihaider/pray-with-sakina/releases/latest/download/Sakina-Setup.exe

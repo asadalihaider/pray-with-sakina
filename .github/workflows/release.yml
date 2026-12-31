@@ -1,4 +1,8 @@
-# Builds a signed, universal Sakina and attaches it to a GitHub release.
+# Builds Sakina for macOS and Windows and attaches both to one GitHub release.
+#
+# The two are built side by side, and nothing is published unless both
+# succeed: installed copies on either system read the same update manifest,
+# so a release with half of it missing would strand the other half.
 #
 # Triggered by pushing a version tag, and nothing else:
 #
@@ -14,18 +18,13 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
-    runs-on: macos-latest
+  version:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 20
-          cache: npm
 
       # The update manifest takes its version from the tag, while the app
       # reports the one in tauri.conf.json. If they differ, an installed
@@ -51,6 +50,17 @@ jobs:
             exit 1
           fi
           echo "Building $BASE, which matches $TAG."
+
+  macos:
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
 
       # A universal binary needs both architectures. Without the Intel slice,
       # anyone on a pre-2020 Mac downloads something that will not open.
@@ -137,37 +147,128 @@ jobs:
         run: |
           APP="src-tauri/target/universal-apple-darwin/release/bundle/macos/Sakina.app"
           ditto -c -k --sequesterRsrc --keepParent "$APP" Sakina.zip
-          shasum -a 256 Sakina.zip | tee checksum.txt
 
-      # The in-app updater reads a manifest, not the release page. It wants
-      # the tarball Tauri produced and the signature beside it; a download
-      # the app cannot verify is one it refuses to install.
-      - name: Build the update manifest
-        env:
-          TAG: ${{ github.ref_name }}
+      # The in-app updater wants the tarball Tauri produced and the signature
+      # beside it; a download the app cannot verify is one it refuses to
+      # install.
+      - name: Collect the update
         run: |
           BUNDLE="src-tauri/target/universal-apple-darwin/release/bundle/macos"
           TARBALL="$BUNDLE/Sakina.app.tar.gz"
-          if [ ! -f "$TARBALL" ] || [ ! -f "$TARBALL.sig" ]; then
+          if [ ! -s "$TARBALL" ] || [ ! -s "$TARBALL.sig" ]; then
             echo "Tauri did not produce a signed updater bundle." >&2
             ls -la "$BUNDLE" >&2
             exit 1
           fi
-          cp "$TARBALL" Sakina.app.tar.gz
+          cp "$TARBALL" "$TARBALL.sig" .
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            Sakina.zip
+            Sakina.app.tar.gz
+            Sakina.app.tar.gz.sig
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check
+        run: npx tsc --noEmit
+
+      - name: Test
+        working-directory: src-tauri
+        run: cargo test --locked
+
+      # tauri.windows.conf.json leaves update signing off so that anyone can
+      # build without the key. A release has the key, and turns it on.
+      #
+      # This signs the update, not the program: there is no Windows
+      # code-signing certificate, so SmartScreen warns on first install.
+      - name: Build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          npm run tauri build -- \
+            --config '{"bundle":{"createUpdaterArtifacts":true}}'
+
+      # Renamed so the download link is the same for every version. On
+      # Windows the installer is also the update, so one file does both.
+      - name: Collect the installer
+        run: |
+          BUNDLE="src-tauri/target/release/bundle/nsis"
+          INSTALLERS=("$BUNDLE"/*-setup.exe)
+          INSTALLER="${INSTALLERS[0]}"
+          if [ "${#INSTALLERS[@]}" -ne 1 ] || [ ! -s "$INSTALLER" ] || [ ! -s "$INSTALLER.sig" ]; then
+            echo "Expected one installer with an update signature beside it." >&2
+            ls -la "$BUNDLE" >&2
+            exit 1
+          fi
+          cp "$INSTALLER" Sakina-Setup.exe
+          cp "$INSTALLER.sig" Sakina-Setup.exe.sig
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            Sakina-Setup.exe
+            Sakina-Setup.exe.sig
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
+      # The in-app updater reads this manifest, not the release page.
+      - name: Build the update manifest
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
           VERSION="${TAG#v}"
-          SIGNATURE=$(cat "$TARBALL.sig")
-          URL="https://github.com/${{ github.repository }}/releases/download/$TAG/Sakina.app.tar.gz"
+          BASE="https://github.com/${{ github.repository }}/releases/download/$TAG"
+          MAC_SIGNATURE=$(cat Sakina.app.tar.gz.sig)
+          MAC_URL="$BASE/Sakina.app.tar.gz"
+          WINDOWS_SIGNATURE=$(cat Sakina-Setup.exe.sig)
+          WINDOWS_URL="$BASE/Sakina-Setup.exe"
 
-          # One universal build serves both architectures, so both platform
-          # keys point at the same file.
+          # One universal Mac build serves both architectures, so both of its
+          # platform keys point at the same file.
           cat > latest.json <<MANIFEST
           {
             "version": "$VERSION",
             "pub_date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
             "platforms": {
-              "darwin-aarch64": { "signature": "$SIGNATURE", "url": "$URL" },
-              "darwin-x86_64": { "signature": "$SIGNATURE", "url": "$URL" }
+              "darwin-aarch64": { "signature": "$MAC_SIGNATURE", "url": "$MAC_URL" },
+              "darwin-x86_64": { "signature": "$MAC_SIGNATURE", "url": "$MAC_URL" },
+              "windows-x86_64": { "signature": "$WINDOWS_SIGNATURE", "url": "$WINDOWS_URL" }
             }
           }
           MANIFEST
@@ -178,12 +279,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          SHA=$(cut -d' ' -f1 checksum.txt)
+          MAC_SHA=$(sha256sum Sakina.zip | cut -d' ' -f1)
+          WINDOWS_SHA=$(sha256sum Sakina-Setup.exe | cut -d' ' -f1)
           PRERELEASE=""
           case "$TAG" in *-*) PRERELEASE="--prerelease" ;; esac
 
           cat > notes.md <<NOTES
-          ## Install
+          ## Mac
 
           Download \`Sakina.zip\`, unzip it, and drag **Sakina.app** into your
           Applications folder.
@@ -207,16 +309,25 @@ jobs:
 
           Universal: Apple silicon and Intel. Requires macOS 13 or later.
 
+          ## Windows
+
+          Download \`Sakina-Setup.exe\` and run it. Windows may say it
+          *"protected your PC"*, because the installer is not signed with a
+          paid certificate. Click **More info**, then **Run anyway**.
+
+          64-bit. Requires Windows 10 or later.
+
+          ## Checksums
+
           \`\`\`
-          SHA-256  $SHA
+          $MAC_SHA  Sakina.zip
+          $WINDOWS_SHA  Sakina-Setup.exe
           \`\`\`
           NOTES
 
-          gh release create "$TAG" Sakina.zip Sakina.app.tar.gz latest.json \
+          gh release create "$TAG" \
+            Sakina.zip Sakina.app.tar.gz Sakina-Setup.exe latest.json \
+            --repo "${{ github.repository }}" \
             --title "Sakina $TAG" \
             --notes-file notes.md \
             $PRERELEASE
-
-      - name: Remove the signing keychain
-        if: always()
-        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
