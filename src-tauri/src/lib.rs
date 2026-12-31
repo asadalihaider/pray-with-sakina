@@ -557,7 +557,20 @@ async fn available_update(app: AppHandle) -> Result<Option<String>, String> {
 async fn install_update(app: AppHandle) -> Result<(), String> {
     use tauri_plugin_updater::UpdaterExt;
 
-    let updater = app.updater().map_err(|error| error.to_string())?;
+    let builder = app.updater_builder();
+    // On Windows the installer takes over and the app exits from inside the
+    // call below, never reaching `quit`. Reminders still on screen have to go
+    // first, or they stay there with buttons nobody hears. Setting this hook
+    // replaces the plugin's own, so its cleanup is repeated here.
+    #[cfg(windows)]
+    let builder = {
+        let leaving = app.clone();
+        builder.on_before_exit(move || {
+            notifier::withdraw_all();
+            leaving.cleanup_before_exit();
+        })
+    };
+    let updater = builder.build().map_err(|error| error.to_string())?;
     let Some(update) = updater.check().await.map_err(|error| error.to_string())? else {
         return Err("There is no update waiting.".to_string());
     };
