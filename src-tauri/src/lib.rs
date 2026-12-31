@@ -957,9 +957,9 @@ fn dismiss_on_focus_loss(app: AppHandle, window: &WebviewWindow) {
 /// with no target, so it travels the responder chain to NSApplication and
 /// needs no class of our own.
 #[cfg(target_os = "macos")]
-fn show_quit_menu(at: tauri::PhysicalPosition<f64>) {
+fn show_quit_menu(icon: tauri::Rect) {
     use objc2::{sel, MainThreadMarker, MainThreadOnly};
-    use objc2_app_kit::{NSMenu, NSMenuItem, NSScreen};
+    use objc2_app_kit::{NSEvent, NSMenu, NSMenuItem, NSScreen};
     use objc2_foundation::{NSPoint, NSString};
 
     let Some(mtm) = MainThreadMarker::new() else {
@@ -975,17 +975,40 @@ fn show_quit_menu(at: tauri::PhysicalPosition<f64>) {
         );
         menu.addItem(&item);
 
-        // Cocoa's screen coordinates put the origin at the bottom left,
-        // while the tray reports the position from the top. Flipping needs
-        // the *primary* screen's height, which is what that origin belongs
-        // to, not whichever display the pointer happens to be on.
-        let flipped = NSScreen::screens(mtm)
+        let screens = NSScreen::screens(mtm);
+        // The tray measures in the pixels of the display its icon is on,
+        // which is the one the pointer has just clicked.
+        let pointer = NSEvent::mouseLocation();
+        let scale = screens
+            .iter()
+            .find(|screen| {
+                let frame = screen.frame();
+                (frame.origin.x..=frame.origin.x + frame.size.width).contains(&pointer.x)
+                    && (frame.origin.y..=frame.origin.y + frame.size.height).contains(&pointer.y)
+            })
+            .map_or(1.0, |screen| screen.backingScaleFactor());
+        // The *primary* screen's height, whichever display was clicked: the
+        // origin of Cocoa's coordinates belongs to that one.
+        let primary_height = screens
             .firstObject()
-            .map(|screen| screen.frame().size.height - at.y)
-            .unwrap_or(at.y);
+            .map_or(0.0, |screen| screen.frame().size.height);
+        let (x, y) = below_icon(icon, scale, primary_height);
 
-        menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(at.x, flipped), None);
+        menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(x, y), None);
     }
+}
+
+/// The bottom left corner of the tray icon, where a menu hangs from, in the
+/// coordinates Cocoa places menus by.
+///
+/// The tray reports physical pixels from the top of the screen. Cocoa wants
+/// points from the bottom, so on a Retina display skipping the scale puts the
+/// menu twice as far across, against the right edge.
+#[cfg(target_os = "macos")]
+fn below_icon(icon: tauri::Rect, scale: f64, primary_height: f64) -> (f64, f64) {
+    let corner = icon.position.to_logical::<f64>(scale);
+    let size = icon.size.to_logical::<f64>(scale);
+    (corner.x, primary_height - (corner.y + size.height))
 }
 
 /// Shortens the panel where the screen cannot hold all of it, such as a
@@ -1351,12 +1374,12 @@ pub fn run() {
                     TrayIconEvent::Click {
                         button: tauri::tray::MouseButton::Right,
                         button_state,
-                        position,
+                        rect,
                         ..
                     } => {
                         if button_state == MouseButtonState::Up {
                             let app = tray.app_handle().clone();
-                            let _ = app.run_on_main_thread(move || show_quit_menu(position));
+                            let _ = app.run_on_main_thread(move || show_quit_menu(rect));
                         }
                     }
                     TrayIconEvent::Click {
@@ -1367,7 +1390,7 @@ pub fn run() {
                     // the panel has already opened and closed by now. Hiding
                     // it again is harmless and covers the case where an odd
                     // number of clicks left it open.
-                    TrayIconEvent::DoubleClick { position, .. } => {
+                    TrayIconEvent::DoubleClick { rect, .. } => {
                         let app = tray.app_handle().clone();
                         let opener = app.clone();
                         let _ = app.run_on_main_thread(move || {
@@ -1375,7 +1398,7 @@ pub fn run() {
                                 let _ = window.hide();
                             }
                             #[cfg(target_os = "macos")]
-                            show_quit_menu(position);
+                            show_quit_menu(rect);
                         });
                     }
                     _ => {}
@@ -1551,5 +1574,18 @@ mod tests {
         assert_eq!(format_remaining(120 * 60_000), "2h");
         assert_eq!(format_remaining(42 * 60_000), "42m");
         assert_eq!(format_remaining(30_000), "<1m");
+    }
+
+    /// The same icon, 1200 points across in a menu bar 24 points tall, as
+    /// an ordinary display and a Retina one would each report it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_quit_menu_hangs_from_the_icon_on_any_display() {
+        let icon = |scale: f64| tauri::Rect {
+            position: PhysicalPosition::new(1200.0 * scale, 0.0).into(),
+            size: tauri::PhysicalSize::new(90.0 * scale, 24.0 * scale).into(),
+        };
+        assert_eq!(below_icon(icon(1.0), 1.0, 900.0), (1200.0, 876.0));
+        assert_eq!(below_icon(icon(2.0), 2.0, 900.0), (1200.0, 876.0));
     }
 }
