@@ -40,6 +40,9 @@ the Mac build is in `tauri.windows.conf.json`, which Tauri merges over
 `tauri.conf.json`. Setting an array there replaces the whole array, so the
 window is described in full in both.
 
+It also turns update signing off, so building needs no key. Releases turn it
+back on.
+
 ### The signature is not optional
 
 `UNUserNotificationCenter` refuses an ad-hoc signed app outright: asking for
@@ -82,6 +85,25 @@ with Apple — which is what lets the app refuse an update it cannot verify.
 Both keys are a release's whole identity: lose the certificate and every user
 re-grants their permissions, lose the updater key and no further update can be
 installed by anyone already running the app.
+
+## Releasing
+
+Raise the version in `package.json` and `src-tauri/tauri.conf.json`, merge, then
+push a matching tag:
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+[`release.yml`](.github/workflows/release.yml) builds the Mac app and the
+Windows installer side by side and publishes them as one release. If either
+fails, neither is published.
+
+A tag with a hyphen, like `v0.1.0-test`, becomes a pre-release: a full run of the
+workflow that no installed copy is offered.
+
+The Windows installer carries the updater signature but no code-signing
+certificate, so SmartScreen warns about it on first install.
 
 ## How it is put together
 
